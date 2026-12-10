@@ -18,8 +18,9 @@ import {Debouncer} from './core/debounce.js';
 import {glibScheduler} from './core/supervisor.js';
 import {watchBatteryLevel, watchOnBattery} from './power/upower.js';
 import {watchPowerSaver} from './power/power-profile.js';
-import {normalizeAscii, type AsciiSettings} from './common/ascii.js';
-import {EFFECTS_DEFAULTS, type EffectsSettings} from './common/effects.js';
+import {normalizeAscii} from './common/ascii.js';
+import {EFFECT_KEYS, EFFECT_RESIZE_KEYS, migrateAsciiMode, readEffects} from './common/effects-settings.js';
+import type {EffectsSettings} from './common/effects.js';
 import {parseFitMode} from './common/fit-mode.js';
 import {toStatusRecord} from './common/renderer-status.js';
 import {ResumeClock, parseResumeMode} from './core/resume-clock.js';
@@ -48,7 +49,9 @@ export default class MabelExtension extends Extension {
     private settings: ReturnType<Extension['getSettings']> | null = null;
     private wallpaper: StaticWallpaper | null = null;
     private settingsHandlers: number[] = [];
-    private asciiDebouncers: Debouncer[] = [];
+    private effectDebouncers: Debouncer[] = [];
+    private interfaceSettings: Gio.Settings | null = null;
+    private interfaceHandler = 0;
     private policy: PlaybackPolicy | null = null;
     private clock: ResumeClock | null = null;
     private stopBattery: (() => void) | null = null;
@@ -77,6 +80,8 @@ export default class MabelExtension extends Extension {
             });
             const settings = this.getSettings();
             this.settings = settings;
+            // The 1.3 ASCII mode becomes the ASCII style before anything reads the effect keys.
+            migrateAsciiMode(settings);
             applyLanguage(this.dir.get_child('po'), settings.get_string('language'));
             const cacheDir = `${GLib.get_user_cache_dir()}/mabel`;
             GLib.mkdir_with_parents(cacheDir, 0o700);
@@ -125,24 +130,24 @@ export default class MabelExtension extends Extension {
              * The still frame request for the current monitors: one frame at the primary's physical size when every
              * monitor shows the same video, else one frame spanning them all, each monitor with its own video.
              */
-            const readAsciiSettings = (): AsciiSettings => normalizeAscii(settings.get_int('ascii-cell-size'),
-                settings.get_int('ascii-glow'), settings.get_boolean('ascii-dark-characters'));
-            /** The ASCII settings, or null with ASCII mode off. */
-            // Bridge until the extension reads the effect settings (ASCII only).
-            const readEffectsBridge = (): EffectsSettings | null => settings.get_boolean('ascii-mode')
-                ? {...EFFECTS_DEFAULTS, style: 'ascii', ascii: readAsciiSettings()} : null;
+            // The GNOME accent colour (org.gnome.desktop.interface), when this Shell has the key: effects follow it live.
+            const ifaceSchema = Gio.SettingsSchemaSource.get_default()?.lookup('org.gnome.desktop.interface', true);
+            const iface = ifaceSchema?.has_key('accent-color')
+                ? new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}) : null;
+            this.interfaceSettings = iface;
+            const accentNick = (): string => iface?.get_string('accent-color') ?? 'blue';
             const stillRequest = (uri: string): FrameRequest | SpanFrameRequest | null => {
                 const fit = parseFitMode(settings.get_string('fit-mode'));
                 const monitors = compat.monitors();
                 const plan = stillPlan(monitors, currentOutputs(), uri);
                 if (plan.kind === 'span')
                     return {canvasW: plan.canvasW, canvasH: plan.canvasH, regions: plan.regions, fallbackUri: uri, fit,
-                        effects: readEffectsBridge()};
+                        effects: readEffects(settings, accentNick())};
                 const primary = monitors.find(mon => mon.index === compat.primaryMonitorIndex());
                 if (!primary)
                     return null;
                 return {videoUri: plan.uri, width: Math.round(primary.width * primary.scale),
-                    height: Math.round(primary.height * primary.scale), fit, effects: readEffectsBridge()};
+                    height: Math.round(primary.height * primary.scale), fit, effects: readEffects(settings, accentNick())};
             };
             const showFrame = (uri: string): void => {
                 const req = stillRequest(uri);
@@ -188,34 +193,39 @@ export default class MabelExtension extends Extension {
             const applyOffload = (): void => this.host?.setOffload(settings.get_boolean('graphics-offload'));
             this.settingsHandlers.push(settings.connect('changed::graphics-offload', applyOffload));
             applyOffload();
-            // A new cell size restarts the video and every setting makes a new still frame: while a slider is dragged
-            // each step would do both, so they wait for the slider to rest. Glow and dark characters apply live.
+            // Sizes (the ASCII cell) restart the video and every setting makes a new still frame: while a slider is
+            // dragged each step would do both, so they wait for the slider to rest. Other values apply live.
             let appliedCell = settings.get_int('ascii-cell-size');
-            const applyAscii = (): void => this.host?.setAscii(settings.get_boolean('ascii-mode'),
-                {...readAsciiSettings(), cellPx: normalizeAscii(appliedCell, 0, false).cellPx});
-            const asciiFrame = (): void => {
+            const effectsNow = (): EffectsSettings => {
+                const e = readEffects(settings, accentNick());
+                return {...e, ascii: {...e.ascii, cellPx: normalizeAscii(appliedCell, 0, false).cellPx}};
+            };
+            const applyEffects = (): void => this.host?.setEffects(effectsNow());
+            const effectsFrame = (): void => {
                 const uri = settings.get_string('video-uri');
                 if (uri !== '')
                     showFrame(uri);
             };
-            this.asciiDebouncers = [new Debouncer(glibScheduler, 300), new Debouncer(glibScheduler, 500)];
-            const [cellDebounce, frameDebounce] = this.asciiDebouncers;
-            this.settingsHandlers.push(settings.connect('changed::ascii-mode', () => {
-                cellDebounce.cancel();
-                frameDebounce.cancel();
-                appliedCell = settings.get_int('ascii-cell-size');
-                applyAscii();
-                asciiFrame();
-            }));
-            this.settingsHandlers.push(settings.connect('changed::ascii-cell-size', () => cellDebounce.call(() => {
-                appliedCell = settings.get_int('ascii-cell-size');
-                applyAscii();
-            })));
-            for (const key of ['ascii-cell-size', 'ascii-glow', 'ascii-dark-characters'])
-                this.settingsHandlers.push(settings.connect(`changed::${key}`, () => frameDebounce.call(asciiFrame)));
-            for (const key of ['ascii-glow', 'ascii-dark-characters'])
-                this.settingsHandlers.push(settings.connect(`changed::${key}`, applyAscii));
-            applyAscii();
+            this.effectDebouncers = [new Debouncer(glibScheduler, 300), new Debouncer(glibScheduler, 500)];
+            const [resizeDebounce, frameDebounce] = this.effectDebouncers;
+            for (const key of EFFECT_KEYS) {
+                this.settingsHandlers.push(settings.connect(`changed::${key}`, () => frameDebounce.call(effectsFrame)));
+                if (EFFECT_RESIZE_KEYS.includes(key)) {
+                    this.settingsHandlers.push(settings.connect(`changed::${key}`, () => resizeDebounce.call(() => {
+                        appliedCell = settings.get_int('ascii-cell-size');
+                        applyEffects();
+                    })));
+                } else {
+                    this.settingsHandlers.push(settings.connect(`changed::${key}`, applyEffects));
+                }
+            }
+            if (iface) {
+                this.interfaceHandler = iface.connect('changed::accent-color', () => {
+                    applyEffects();
+                    frameDebounce.call(effectsFrame);
+                });
+            }
+            applyEffects();
             // Every start (login, unlock, manual enable) is silent unless the user opted in, so the sound never
             // plays by surprise. Written before any sound handler and the first applySound(): the renderer never
             // gets the sound on, and an already silent start writes nothing.
@@ -410,9 +420,13 @@ export default class MabelExtension extends Extension {
         const {host, settings, wallpaper, compat, stopBattery, stopBatteryLevel, stopPowerSaver, stopOtherAudio, panelButton} = this;
         const handlers = this.settingsHandlers;
         this.settingsHandlers = [];
-        for (const d of this.asciiDebouncers)
+        for (const d of this.effectDebouncers)
             d.cancel();
-        this.asciiDebouncers = [];
+        this.effectDebouncers = [];
+        const iface = this.interfaceSettings;
+        const ifaceHandler = this.interfaceHandler;
+        this.interfaceSettings = null;
+        this.interfaceHandler = 0;
         this.policy = null;
         this.clock = null;
         this.stopBattery = null;
@@ -432,6 +446,10 @@ export default class MabelExtension extends Extension {
             ['host.stop', () => host?.stop()],
             ['status.reset', () => settings?.reset('renderer-status')],
             ['wallpaper', () => (locked ? wallpaper?.detach() : wallpaper?.restore())],
+            ['interface.disconnect', () => {
+                if (iface && ifaceHandler !== 0)
+                    iface.disconnect(ifaceHandler);
+            }],
             ['settings.disconnect', () => {
                 for (const id of handlers)
                     settings?.disconnect(id);

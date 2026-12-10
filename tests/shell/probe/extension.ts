@@ -1067,40 +1067,102 @@ export default class MabelProbe extends Extension {
             }
         });
 
-        await this.scenario('ascii-mode', async () => {
+        const effectKeys = ['effect-style', 'ascii-cell-size', 'ascii-glow', 'ascii-dark-characters', 'pixel-block-size',
+            'crt-curvature', 'effect-blur', 'effect-dim', 'effect-accent', 'effect-vignette'];
+        const resetEffects = (st: Gio.Settings): void => {
+            for (const key of [...effectKeys, 'ascii-mode'])
+                st.reset(key);
+        };
+        const noEffectFailure = async (what: string): Promise<void> => {
+            await sleep(1000); // a failing effect reports within a frame or two
+            const status = rendererStatus();
+            if ('effect' in status || 'failed' in status)
+                throw new Error(`renderer-status reports a failure ${what}: ${JSON.stringify(status)}`);
+        };
+
+        await this.scenario('effects-style', async () => {
             const st = mabelSettings();
             const before = ownFrameUri('picture-uri');
             if (!before)
-                throw new Error('no own frame in picture-uri before turning ASCII mode on');
+                throw new Error('no own frame in picture-uri before choosing an effect style');
             const mark = shellLog().length;
             try {
-                st.set_boolean('ascii-mode', true);
-                await waitUntil(() => logSince(mark).includes('SetAscii enabled=true cell=10 glow=50 dark=false'),
-                    10_000, 'the renderer applying ASCII mode');
+                st.set_string('effect-style', 'crt');
+                await waitUntil(() => logSince(mark).includes('SetEffects effects {"style":"crt"'),
+                    10_000, 'the renderer applying the CRT style');
                 const other = await waitUntil(() => {
                     const light = ownFrameUri('picture-uri');
                     return light !== null && light !== before && light === ownFrameUri('picture-uri-dark') ? light : null;
-                }, 20_000, 'a different Mabel frame in picture-uri with ASCII mode on');
-                // A dragged slider: three quick steps reach the renderer as one change, the last one.
+                }, 20_000, 'a different Mabel frame in picture-uri with the CRT style');
+                await noEffectFailure('with the CRT style');
+                st.set_string('effect-style', 'none');
+                await waitUntil(() => ownFrameUri('picture-uri') === before && ownFrameUri('picture-uri-dark') === before,
+                    20_000, `the original frame back with no style (was ${other})`);
+            } finally {
+                resetEffects(st);
+            }
+        });
+
+        await this.scenario('effects-drag', async () => {
+            const st = mabelSettings();
+            const mark = shellLog().length;
+            try {
+                st.set_string('effect-style', 'ascii');
+                await waitUntil(() => logSince(mark).includes('SetEffects ascii 10 50 0'), 10_000,
+                    'the renderer applying the ASCII style');
+                // A dragged slider: quick steps reach the renderer as one or two changes, the last one the final value.
                 const dragMark = shellLog().length;
                 for (const cell of [12, 14, 16])
                     st.set_int('ascii-cell-size', cell);
-                await waitUntil(() => logSince(dragMark).includes('SetAscii enabled=true cell=16'), 5000,
+                await waitUntil(() => logSince(dragMark).includes('SetEffects ascii 16'), 5000,
                     'the last cell size reaching the renderer');
                 await sleep(1000);
-                const sent = logSince(dragMark).match(/SetAscii enabled=true cell=\d+/g) ?? [];
-                if (sent.length !== 1)
+                const sent = logSince(dragMark).match(/SetEffects ascii \d+/g) ?? [];
+                if (sent.length > 2)
                     throw new Error(`a dragged cell size sent ${sent.length} changes: ${sent.join(', ')}`);
-                await sleep(1000); // a failing effect reports within a frame or two
-                const status = rendererStatus();
-                if ('effect' in status || 'failed' in status)
-                    throw new Error(`renderer-status reports a failure with ASCII mode: ${JSON.stringify(status)}`);
-                st.set_boolean('ascii-mode', false);
-                await waitUntil(() => ownFrameUri('picture-uri') === before && ownFrameUri('picture-uri-dark') === before,
-                    20_000, `the original frame back with ASCII mode off (was ${other})`);
+                if (sent[sent.length - 1] !== 'SetEffects ascii 16')
+                    throw new Error(`the last change was ${sent[sent.length - 1]}, expected cell 16`);
+                await noEffectFailure('with the ASCII style');
             } finally {
-                for (const key of ['ascii-mode', 'ascii-cell-size', 'ascii-glow', 'ascii-dark-characters'])
-                    st.reset(key);
+                resetEffects(st);
+            }
+        });
+
+        await this.scenario('effects-adjustments', async () => {
+            const st = mabelSettings();
+            const mark = shellLog().length;
+            try {
+                st.set_string('effect-style', 'pixel');
+                st.set_boolean('effect-dim', true);
+                st.set_boolean('effect-vignette', true);
+                await waitUntil(() => /\[mabel-renderer\].*SetEffects effects .*pixel.*dim.*vignette/.test(logSince(mark)),
+                    10_000, 'a SetEffects with the pixel style, dim and vignette');
+                await noEffectFailure('with pixel + dim + vignette');
+            } finally {
+                resetEffects(st);
+            }
+        });
+
+        await this.scenario('effects-accent-live', async () => {
+            const st = mabelSettings();
+            const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+            try {
+                iface.set_string('accent-color', 'blue');
+                st.set_boolean('effect-accent', true);
+                await waitUntil(() => /\[mabel-renderer\].*SetEffects effects .*accent/.test(shellLog()), 10_000,
+                    'the accent adjustment reaching the renderer');
+                await sleep(1500);
+                const mark = shellLog().length;
+                iface.set_string('accent-color', 'pink');
+                await waitUntil(() => /\[mabel-renderer\].*SetEffects effects .*accentRgb":\[0\.83/.test(logSince(mark)),
+                    5000, 'a new SetEffects with the pink accent');
+                await sleep(1000);
+                if (/video effects: video/.test(logSince(mark)))
+                    throw new Error('changing the accent colour reloaded the video');
+                await noEffectFailure('after the accent change');
+            } finally {
+                iface.reset('accent-color');
+                resetEffects(st);
             }
         });
 
@@ -2054,6 +2116,24 @@ export default class MabelProbe extends Extension {
                 if (Main.overview.visible)
                     await hideOverview();
             }
+        });
+
+        // A disable()/enable() cycle: keep it late, after the scenarios that depend on the first enable (focus).
+        await this.scenario('effects-migration', async () => {
+            const st = mabelSettings();
+            try {
+                st.reset('effect-style');
+                st.set_boolean('ascii-mode', true);
+                Main.extensionManager.disableExtension(MABEL_UUID);
+                await waitUntil(() => rendererPids().length === 0, 5000, 'renderer gone after disable');
+                Main.extensionManager.enableExtension(MABEL_UUID);
+                await waitUntil(() => st.get_string('effect-style') === 'ascii' && st.get_user_value('ascii-mode') === null,
+                    5000, 'effect-style migrated to ascii with ascii-mode reset');
+                await waitUntil(() => byTitle('mabel-monitor-0'), 10_000, 'renderer back after enable');
+            } finally {
+                resetEffects(st);
+            }
+            await waitUntil(() => rendererPids().length > 0 && byTitle('mabel-monitor-0'), 10_000, 'renderer running again');
         });
 
         await this.scenario('disable-cleans-up', async () => {

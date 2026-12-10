@@ -1,5 +1,4 @@
 import GLib from 'gi://GLib';
-import type {AsciiSettings} from '../common/ascii.js';
 import {EFFECTS_DEFAULTS, type EffectsSettings} from '../common/effects.js';
 import type {FitMode} from '../common/fit-mode.js';
 import type {Logger} from '../common/log.js';
@@ -150,11 +149,6 @@ export class RendererHost {
         this.effects = s;
         this.setStatus({...this.status, effectError: ''});
         this.sendEffects(this.server);
-    }
-
-    /** Temporary bridge for the extension until it reads the effect settings (ASCII only). */
-    setAscii(enabled: boolean, settings: AsciiSettings): void {
-        this.setEffects({...EFFECTS_DEFAULTS, style: enabled ? 'ascii' : 'none', ascii: settings});
     }
 
     private sendEffects(server: ControlServer | null): void {
