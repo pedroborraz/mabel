@@ -4,6 +4,8 @@ import Gst from 'gi://Gst?version=1.0';
 import GdkPixbuf from 'gi://GdkPixbuf?version=2.0';
 import {test, assert, assertEqual, tmpDir} from '../harness.js';
 import {frameFileName} from '../../src/common/frames.js';
+import {asciiFrameTag} from '../../src/common/ascii.js';
+import {EFFECTS_DEFAULTS, serializeEffects} from '../../src/common/effects.js';
 import {composeOnCanvas} from '../../src/renderer/frame-canvas.js';
 import {glAvailable} from '../fixtures/gl.js';
 
@@ -231,44 +233,75 @@ test('the span cache name changes when a region changes', () => {
 const fileBytes = (path: string): string => GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA256,
     GLib.file_get_contents(path)[1])!;
 
-test('--ascii makes a different frame with a different name', () => {
+const asciiFx = (cellPx: number): string => serializeEffects(
+    {...EFFECTS_DEFAULTS, style: 'ascii', ascii: {cellPx, glow: 50, darkCharacters: true}});
+const styleFx = (style: 'rain' | 'crt'): string => serializeEffects({...EFFECTS_DEFAULTS, style});
+
+test('--effects makes a different frame with a different name', () => {
     if (!glAvailable())
         return;
     const dir = tmpDir();
     const args = ['--uri', clipUri, '--width', '64', '--height', '48', '--fit', 'fill', '--out-dir', dir];
     const plain = runHelper(args);
-    const ascii = runHelper([...args, '--ascii', '6,50,1']);
-    assertEqual([plain.status, ascii.status], [0, 0], `stderr: ${plain.stderr} ${ascii.stderr}`);
-    const [p, a] = [plain.stdout.trim(), ascii.stdout.trim()];
+    const fx = runHelper([...args, '--effects', asciiFx(6)]);
+    assertEqual([plain.status, fx.status], [0, 0], `stderr: ${plain.stderr} ${fx.stderr}`);
+    const [p, a] = [plain.stdout.trim(), fx.stdout.trim()];
     assert(p !== a, 'different names');
     assert(fileBytes(p) !== fileBytes(a), 'different pictures');
     const pb = GdkPixbuf.Pixbuf.new_from_file(a);
     assertEqual([pb.get_width(), pb.get_height()], [64, 48]);
-    const other = runHelper([...args, '--ascii', '8,50,1']).stdout.trim();
+    const other = runHelper([...args, '--effects', asciiFx(8)]).stdout.trim();
     assert(other !== a, 'another cell size is another name');
+    const crt = runHelper([...args, '--effects', styleFx('crt')]).stdout.trim();
+    assert(crt !== a && crt !== p, 'another style is another name');
 });
 
-test('--ascii falls back to the plain frame when GL fails', () => {
+test('--effects falls back to the plain frame when GL fails', () => {
     const dir = tmpDir();
     const args = ['--uri', clipUri, '--width', '64', '--height', '48', '--fit', 'fill', '--out-dir', dir];
     const plain = runHelper(args).stdout.trim();
-    const r = runHelper([...args, '--ascii', '6,50,1'], {GST_GL_PLATFORM: 'none'});
+    const r = runHelper([...args, '--effects', asciiFx(6)], {GST_GL_PLATFORM: 'none'});
     assertEqual(r.status, 0, `exit (stderr: ${r.stderr})`);
     assertEqual(r.stdout.trim(), plain);
-    assert(r.stderr.includes('ASCII'), r.stderr);
+    assert(r.stderr.includes('effects failed'), r.stderr);
 });
 
-test('--ascii in a span makes a different frame', () => {
+test('--effects in a span makes a different frame', () => {
     if (!glAvailable())
         return;
     const plain = runHelper(spanArgs(redUri));
-    const ascii = runHelper([...spanArgs(redUri), '--ascii', '6,50,1']);
-    assertEqual([plain.status, ascii.status], [0, 0], `stderr: ${ascii.stderr}`);
-    assert(plain.stdout.trim() !== ascii.stdout.trim(), 'different names');
-    const pb = GdkPixbuf.Pixbuf.new_from_file(ascii.stdout.trim());
+    const fx = runHelper([...spanArgs(redUri), '--effects', asciiFx(6)]);
+    assertEqual([plain.status, fx.status], [0, 0], `stderr: ${fx.stderr}`);
+    assert(plain.stdout.trim() !== fx.stdout.trim(), 'different names');
+    const pb = GdkPixbuf.Pixbuf.new_from_file(fx.stdout.trim());
     assertEqual([pb.get_width(), pb.get_height()], [64, 32]);
 });
 
-test('a malformed --ascii is a usage error', () => {
-    assertEqual(runHelper([...baseArgs(clipUri), '--ascii', '10,50']).status, 2);
+test('a malformed --effects is a usage error', () => {
+    assertEqual(runHelper([...baseArgs(clipUri), '--effects', '{not json']).status, 2);
+    assertEqual(runHelper([...baseArgs(clipUri), '--effects']).status, 2);
+});
+
+test('rain still frame is stable', () => {
+    if (!glAvailable())
+        return;
+    const args = (dir: string): string[] =>
+        ['--uri', clipUri, '--width', '64', '--height', '48', '--fit', 'fill', '--out-dir', dir, '--effects',
+            styleFx('rain')];
+    const [a, b] = [runHelper(args(tmpDir())), runHelper(args(tmpDir()))];
+    assertEqual([a.status, b.status], [0, 0], `stderr: ${a.stderr} ${b.stderr}`);
+    assertEqual(fileBytes(a.stdout.trim()), fileBytes(b.stdout.trim()));
+});
+
+test('ascii-only still keeps its old file name', () => {
+    if (!glAvailable())
+        return;
+    const info = Gio.File.new_for_uri(clipUri).query_info('time::modified,standard::size',
+        Gio.FileQueryInfoFlags.NONE, null);
+    const expected = frameFileName(clipUri, info.get_attribute_uint64('time::modified'), info.get_size(), 64, 48,
+        'fill', asciiFrameTag({cellPx: 6, glow: 50, darkCharacters: true}));
+    const r = runHelper(['--uri', clipUri, '--width', '64', '--height', '48', '--fit', 'fill', '--out-dir', tmpDir(),
+        '--effects', asciiFx(6)]);
+    assertEqual(r.status, 0, `stderr: ${r.stderr}`);
+    assertEqual(GLib.path_get_basename(r.stdout.trim()), expected);
 });

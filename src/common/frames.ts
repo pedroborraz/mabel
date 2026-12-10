@@ -10,11 +10,11 @@ export const FRAME_TMP_NAME = /^\.frame-[0-9a-f]{16}\.png\.tmp$/;
 
 /**
  * Cache file name of the frame for this video, target size and fit mode; changes if any input changes.
- * `asciiTag` (asciiFrameTag) names the ASCII settings; '' keeps the name of the plain frame.
+ * `effectsTag` (effectsFrameTag) names the video effects; '' keeps the name of the plain frame.
  */
 export function frameFileName(uri: string, mtimeSec: number, size: number, width: number, height: number,
-    fit: FitMode, asciiTag = ''): string {
-    const key = `${uri}\n${mtimeSec}\n${size}\n${width}x${height}\n${fit}${asciiTag === '' ? '' : `\n${asciiTag}`}`;
+    fit: FitMode, effectsTag = ''): string {
+    const key = `${uri}\n${mtimeSec}\n${size}\n${width}x${height}\n${fit}${effectsTag === '' ? '' : `\n${effectsTag}`}`;
     return `frame-${GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256, key, -1)!.slice(0, 16)}.png`;
 }
 

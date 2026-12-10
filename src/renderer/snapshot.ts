@@ -3,10 +3,11 @@ import GLib from 'gi://GLib';
 import Gst from 'gi://Gst?version=1.0';
 import GstVideo from 'gi://GstVideo?version=1.0';
 import System from 'system';
-import {asciiFrameTag, asciiGeometry, normalizeAscii, type AsciiGeometry, type AsciiSettings} from '../common/ascii.js';
+import {effectsActive, effectsChain, effectsFrameTag, normalizeEffects, type ChainPlan, type EffectsSettings}
+    from '../common/effects.js';
 import {FIT_MODES} from '../common/fit-mode.js';
 import type {FitMode} from '../common/fit-mode.js';
-import {AsciiBin, loadAsciiShader} from './ascii-effect.js';
+import {EffectsBin} from './effects-bin.js';
 import {composeOnCanvas, composeRegions, type CanvasPart} from './frame-canvas.js';
 import {frameFileName, frameLayout, spanFrameName, SNAPSHOT_EXIT, type SpanRegion} from '../common/frames.js';
 
@@ -17,24 +18,29 @@ import {frameFileName, frameLayout, spanFrameName, SNAPSHOT_EXIT, type SpanRegio
 // Usage: gjs -m snapshot.js --uri <uri> --width <w> --height <h> --fit <mode> --out-dir <dir>
 //    or: gjs -m snapshot.js --canvas <w>x<h> --region <x>,<y>,<w>,<h> <uri> [--region …] --fallback <uri>
 //                           --fit <mode> --out-dir <dir>   (one frame spanning every monitor)
-// Both forms accept --ascii <cellPx>,<glow>,<0|1>: the frame goes through the ASCII effect (GL without a display);
-// if GL fails, the plain frame is written under its plain name and the reason goes to stderr.
+// Both forms accept --effects <json> (serializeEffects): the frame goes through the video effects (GL without a
+// display; animated styles are frozen at a fixed moment); if GL fails, the plain frame is written under its plain
+// name and the reason goes to stderr.
 
 const TAG = '[mabel-snapshot]';
 const STATE_TIMEOUT = 10 * Number(Gst.SECOND);
 const CONVERT_TIMEOUT = 10 * Number(Gst.SECOND);
 
 class SnapshotError extends Error {}
-/** The ASCII effect could not run (GL missing or failing); the plain frame is used instead. */
-class AsciiEffectError extends Error {}
+/** The video effects could not run (GL missing or failing); the plain frame is used instead. */
+class EffectsError extends Error {}
 
-/** `--ascii <cellPx>,<glow>,<0|1>`: undefined when absent, null when malformed. */
-function parseAscii(argv: string[]): AsciiSettings | null | undefined {
-    const i = argv.indexOf('--ascii');
+/** `--effects <json>`: undefined when absent, null when malformed; settings with nothing active come out as undefined. */
+function parseEffects(argv: string[]): EffectsSettings | null | undefined {
+    const i = argv.indexOf('--effects');
     if (i < 0)
         return undefined;
-    const m = /^(\d+),(\d+),([01])$/.exec(argv[i + 1] ?? '');
-    return m ? normalizeAscii(Number(m[1]), Number(m[2]), m[3] === '1') : null;
+    try {
+        const settings = normalizeEffects(JSON.parse(argv[i + 1] ?? ''));
+        return effectsActive(settings) ? settings : undefined;
+    } catch {
+        return null;
+    }
 }
 
 interface Args {
@@ -43,7 +49,7 @@ interface Args {
     height: number;
     fit: FitMode;
     outDir: string;
-    ascii: AsciiSettings | null;
+    effects: EffectsSettings | null;
 }
 
 function parseArgs(argv: string[]): Args | null {
@@ -58,10 +64,10 @@ function parseArgs(argv: string[]): Args | null {
     const fit = value('--fit');
     if (!uri || !outDir || !fit || !(FIT_MODES as readonly string[]).includes(fit) || !Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)
         return null;
-    const ascii = parseAscii(argv);
-    if (ascii === null)
+    const effects = parseEffects(argv);
+    if (effects === null)
         return null;
-    return {uri, width, height, fit: fit as FitMode, outDir, ascii: ascii ?? null};
+    return {uri, width, height, fit: fit as FitMode, outDir, effects: effects ?? null};
 }
 
 interface SpanArgs {
@@ -71,7 +77,7 @@ interface SpanArgs {
     fallback: string;
     fit: FitMode;
     outDir: string;
-    ascii: AsciiSettings | null;
+    effects: EffectsSettings | null;
 }
 
 const MAX_CANVAS_SIDE = 8192;
@@ -104,10 +110,10 @@ function parseSpanArgs(argv: string[]): SpanArgs | null {
             return null;
         regions.push({x, y, w, h, uri});
     }
-    const ascii = parseAscii(argv);
-    if (regions.length === 0 || ascii === null)
+    const effects = parseEffects(argv);
+    if (regions.length === 0 || effects === null)
         return null;
-    return {canvasW, canvasH, regions, fallback, fit: fit as FitMode, outDir, ascii: ascii ?? null};
+    return {canvasW, canvasH, regions, fallback, fit: fit as FitMode, outDir, effects: effects ?? null};
 }
 
 /** Fail with SnapshotError if the pipeline posted an error (checked after every state change). */
@@ -176,40 +182,38 @@ function frameSize(sample: Gst.Sample): [number, number] {
 }
 
 /**
- * The frame turned into ASCII at its on-screen size, through the same GL chain as the live video (AsciiBin):
- * appsrc ! AsciiBin(gldownload ! RGBA ! appsink). Throws AsciiEffectError when GL fails.
+ * The frame through the video effects at its on-screen size, with the same GL chain as the live video (EffectsBin):
+ * appsrc ! EffectsBin(gldownload ! RGBA ! appsink). Throws EffectsError when GL fails.
  */
-export function asciiSample(sample: Gst.Sample, g: AsciiGeometry, s: AsciiSettings): Gst.Sample {
-    const pipeline = new Gst.Pipeline({name: 'mabel-ascii-still'});
+export function effectsSample(sample: Gst.Sample, plan: ChainPlan): Gst.Sample {
+    const pipeline = new Gst.Pipeline({name: 'mabel-effects-still'});
     try {
         const src = Gst.ElementFactory.make('appsrc', null);
         const download = Gst.ElementFactory.make('gldownload', null);
         const rgba = Gst.ElementFactory.make('capsfilter', null);
         const sink = Gst.ElementFactory.make('appsink', null);
         if (!src || !download || !rgba || !sink)
-            throw new AsciiEffectError('missing GStreamer element (appsrc, gldownload or appsink)');
+            throw new EffectsError('missing GStreamer element (appsrc, gldownload or appsink)');
         src.set_property('caps', sample.get_caps());
         src.set_property('format', Gst.Format.TIME);
         rgba.set_property('caps', Gst.Caps.from_string('video/x-raw,format=RGBA'));
         sink.set_property('sync', false);
-        const tail = new Gst.Bin({name: 'mabel-ascii-still-tail'});
+        const tail = new Gst.Bin({name: 'mabel-effects-still-tail'});
         for (const e of [download, rgba, sink])
             tail.add(e);
         download.link(rgba);
         rgba.link(sink);
         tail.add_pad(Gst.GhostPad.new('sink', download.get_static_pad('sink')!));
-        let ascii: AsciiBin;
+        let chain: EffectsBin;
         try {
-            ascii = AsciiBin.create(tail, loadAsciiShader());
+            chain = EffectsBin.create(tail, plan);
         } catch (e) {
-            throw new AsciiEffectError(e instanceof Error ? e.message : String(e));
+            throw new EffectsError(e instanceof Error ? e.message : String(e));
         }
-        ascii.setGeometry(g);
-        ascii.setUniforms(s);
         pipeline.add(src);
-        pipeline.add(ascii.bin);
-        if (!src.link(ascii.bin))
-            throw new AsciiEffectError('cannot link the frame to the ASCII chain');
+        pipeline.add(chain.bin);
+        if (!src.link(chain.bin))
+            throw new EffectsError('cannot link the frame to the effects chain');
         pipeline.set_state(Gst.State.PLAYING);
         const emitter = (o: Gst.Element) => o as unknown as {emit(signal: string, ...args: unknown[]): unknown};
         emitter(src).emit('push-sample', sample);
@@ -220,24 +224,24 @@ export function asciiSample(sample: Gst.Sample, g: AsciiGeometry, s: AsciiSettin
         for (let waited = 0; waited < CONVERT_TIMEOUT; waited += step) {
             const err = pipeline.get_bus()!.pop_filtered(Gst.MessageType.ERROR);
             if (err)
-                throw new AsciiEffectError(err.parse_error()[0]?.message ?? 'pipeline error');
+                throw new EffectsError(err.parse_error()[0]?.message ?? 'pipeline error');
             const out = emitter(sink).emit('try-pull-sample', step) as Gst.Sample | null;
             if (out)
                 return out;
         }
-        throw new AsciiEffectError('no frame came out');
+        throw new EffectsError('no frame came out');
     } finally {
         pipeline.set_state(Gst.State.NULL);
     }
 }
 
-/** The frame as it would appear in ASCII on a target of targetW×targetH (or unchanged without ASCII). */
-function maybeAscii(sample: Gst.Sample, ascii: AsciiSettings | null, fit: FitMode, targetW: number,
+/** The frame as it would appear with the effects on a target of targetW×targetH (or unchanged without effects). */
+function maybeEffects(sample: Gst.Sample, effects: EffectsSettings | null, fit: FitMode, targetW: number,
     targetH: number): Gst.Sample {
-    if (!ascii)
+    if (!effects)
         return sample;
-    const [videoW, videoH] = frameSize(sample);
-    return asciiSample(sample, asciiGeometry(fit, videoW, videoH, targetW, targetH, ascii.cellPx), ascii);
+    const plan = effectsChain(effects, frameSize(sample), {monitorW: targetW, monitorH: targetH, fit}, {still: true});
+    return effectsSample(sample, plan);
 }
 
 function toPng(sample: Gst.Sample, targetW: number, targetH: number, fit: FitMode): Uint8Array {
@@ -252,20 +256,20 @@ function run(args: Args): string {
     const info = Gio.File.new_for_uri(args.uri).query_info('time::modified,standard::size',
         Gio.FileQueryInfoFlags.NONE, null);
     const name = frameFileName(args.uri, info.get_attribute_uint64('time::modified'), info.get_size(),
-        args.width, args.height, args.fit, asciiFrameTag(args.ascii));
-    return writeFrame(args.outDir, name, () => toPng(maybeAscii(pullFrame(args.uri), args.ascii, args.fit,
+        args.width, args.height, args.fit, args.effects ? effectsFrameTag(args.effects) : '');
+    return writeFrame(args.outDir, name, () => toPng(maybeEffects(pullFrame(args.uri), args.effects, args.fit,
         args.width, args.height), args.width, args.height, args.fit));
 }
 
-/** Runs with ASCII; if the effect fails, prints why and makes the plain frame (under its plain name) instead. */
-function withAsciiFallback<T extends {ascii: AsciiSettings | null}>(args: T, make: (a: T) => string): string {
+/** Runs with the effects; if they fail, prints why and makes the plain frame (under its plain name) instead. */
+function withEffectsFallback<T extends {effects: EffectsSettings | null}>(args: T, make: (a: T) => string): string {
     try {
         return make(args);
     } catch (e) {
-        if (!(e instanceof AsciiEffectError))
+        if (!(e instanceof EffectsError))
             throw e;
-        printerr(`${TAG} ASCII effect failed, writing the plain frame: ${e.message}`);
-        return make({...args, ascii: null});
+        printerr(`${TAG} video effects failed, writing the plain frame: ${e.message}`);
+        return make({...args, effects: null});
     }
 }
 
@@ -279,30 +283,30 @@ function fileKey(uri: string): string {
     }
 }
 
-/** The middle frame of `uri` as a PNG at the video's own size, or in ASCII at its size on a w×h region. */
-function nativePng(uri: string, ascii: AsciiSettings | null, fit: FitMode, w: number, h: number): Uint8Array {
-    const sample = maybeAscii(pullFrame(uri), ascii, fit, w, h);
+/** The middle frame of `uri` as a PNG at the video's own size, or with the effects at its size on a w×h region. */
+function nativePng(uri: string, effects: EffectsSettings | null, fit: FitMode, w: number, h: number): Uint8Array {
+    const sample = maybeEffects(pullFrame(uri), effects, fit, w, h);
     const [videoW, videoH] = frameSize(sample);
     return convertToPng(sample, videoW, videoH);
 }
 
 function runSpan(args: SpanArgs): string {
-    const tag = asciiFrameTag(args.ascii);
+    const tag = args.effects ? effectsFrameTag(args.effects) : '';
     const name = spanFrameName([`${args.canvasW}x${args.canvasH}`, args.fit, `fallback ${fileKey(args.fallback)}`,
         ...args.regions.map(r => `${r.x},${r.y},${r.w},${r.h}\n${fileKey(r.uri)}`), ...tag === '' ? [] : [tag]]);
     return writeFrame(args.outDir, name, () => {
-        // Each video is decoded once even if several monitors show it (in ASCII, once per region size: the letters
-        // follow the screen); a video that fails (moved, unreadable) shows the fallback (the main video) in its
-        // region, and only a failing fallback fails the whole frame. A failing ASCII effect fails the whole frame
-        // so the caller can make the plain one.
+        // Each video is decoded once even if several monitors show it (with effects, once per region size: the
+        // effects follow the screen); a video that fails (moved, unreadable) shows the fallback (the main video) in
+        // its region, and only a failing fallback fails the whole frame. Failing effects fail the whole frame so the
+        // caller can make the plain one.
         const frames = new Map<string, Uint8Array | null>();
         const frameOf = (uri: string, region: SpanRegion): Uint8Array | null => {
-            const key = args.ascii ? `${uri}\n${region.w}x${region.h}` : uri;
+            const key = args.effects ? `${uri}\n${region.w}x${region.h}` : uri;
             if (!frames.has(key)) {
                 try {
-                    frames.set(key, nativePng(uri, args.ascii, args.fit, region.w, region.h));
+                    frames.set(key, nativePng(uri, args.effects, args.fit, region.w, region.h));
                 } catch (e) {
-                    if (e instanceof AsciiEffectError)
+                    if (e instanceof EffectsError)
                         throw e;
                     printerr(`${TAG} region video failed, using the fallback: ${e instanceof Error ? e.message : String(e)}`);
                     frames.set(key, null);
@@ -351,7 +355,7 @@ function main(): number {
         return SNAPSHOT_EXIT.USAGE;
     }
     // GL without a display: this helper has no window and may run where no compositor is reachable.
-    if ((span ?? args)!.ascii)
+    if ((span ?? args)!.effects)
         GLib.setenv('GST_GL_WINDOW', 'surfaceless', false);
     Gst.init([]);
     // Without gtk4paintablesink Mabel cannot play video, so it must leave the user's wallpaper
@@ -361,7 +365,7 @@ function main(): number {
         return SNAPSHOT_EXIT.MISSING_SINK;
     }
     try {
-        print(span ? withAsciiFallback(span, runSpan) : withAsciiFallback(args!, run));
+        print(span ? withEffectsFallback(span, runSpan) : withEffectsFallback(args!, run));
         return SNAPSHOT_EXIT.OK;
     } catch (e) {
         printerr(`${TAG} ${e instanceof Error ? e.message : String(e)}`);

@@ -76,7 +76,7 @@ test('spanFrameName is a frame name that changes with any part', () => {
     assert(spanFrameName(['r1', 'r3']) !== a && spanFrameName(['r1']) !== a && a !== frameFileName('r1', 0, 0, 0, 0, 'fill'));
 });
 
-test('frameFileName differs with an ascii tag', () => {
+test('frameFileName differs with an effects tag', () => {
     const plain = frameFileName('file:///v.mp4', 100, 2000, 1920, 1080, 'fill');
     const a = frameFileName('file:///v.mp4', 100, 2000, 1920, 1080, 'fill', 'ascii 10 50 1');
     const b = frameFileName('file:///v.mp4', 100, 2000, 1920, 1080, 'fill', 'ascii 12 50 1');
@@ -84,7 +84,7 @@ test('frameFileName differs with an ascii tag', () => {
     assert(FRAME_NAME.test(a), a);
 });
 
-test('an empty ascii tag keeps the old name', () => {
+test('an empty effects tag keeps the old name', () => {
     assertEqual(frameFileName('file:///v.mp4', 100, 2000, 1920, 1080, 'fill', ''),
         frameFileName('file:///v.mp4', 100, 2000, 1920, 1080, 'fill'));
 });

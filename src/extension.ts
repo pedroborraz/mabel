@@ -19,6 +19,7 @@ import {glibScheduler} from './core/supervisor.js';
 import {watchBatteryLevel, watchOnBattery} from './power/upower.js';
 import {watchPowerSaver} from './power/power-profile.js';
 import {normalizeAscii, type AsciiSettings} from './common/ascii.js';
+import {EFFECTS_DEFAULTS, type EffectsSettings} from './common/effects.js';
 import {parseFitMode} from './common/fit-mode.js';
 import {toStatusRecord} from './common/renderer-status.js';
 import {ResumeClock, parseResumeMode} from './core/resume-clock.js';
@@ -127,19 +128,21 @@ export default class MabelExtension extends Extension {
             const readAsciiSettings = (): AsciiSettings => normalizeAscii(settings.get_int('ascii-cell-size'),
                 settings.get_int('ascii-glow'), settings.get_boolean('ascii-dark-characters'));
             /** The ASCII settings, or null with ASCII mode off. */
-            const readAscii = (): AsciiSettings | null => settings.get_boolean('ascii-mode') ? readAsciiSettings() : null;
+            // Bridge until the extension reads the effect settings (ASCII only).
+            const readEffectsBridge = (): EffectsSettings | null => settings.get_boolean('ascii-mode')
+                ? {...EFFECTS_DEFAULTS, style: 'ascii', ascii: readAsciiSettings()} : null;
             const stillRequest = (uri: string): FrameRequest | SpanFrameRequest | null => {
                 const fit = parseFitMode(settings.get_string('fit-mode'));
                 const monitors = compat.monitors();
                 const plan = stillPlan(monitors, currentOutputs(), uri);
                 if (plan.kind === 'span')
                     return {canvasW: plan.canvasW, canvasH: plan.canvasH, regions: plan.regions, fallbackUri: uri, fit,
-                        ascii: readAscii()};
+                        effects: readEffectsBridge()};
                 const primary = monitors.find(mon => mon.index === compat.primaryMonitorIndex());
                 if (!primary)
                     return null;
                 return {videoUri: plan.uri, width: Math.round(primary.width * primary.scale),
-                    height: Math.round(primary.height * primary.scale), fit, ascii: readAscii()};
+                    height: Math.round(primary.height * primary.scale), fit, effects: readEffectsBridge()};
             };
             const showFrame = (uri: string): void => {
                 const req = stillRequest(uri);
