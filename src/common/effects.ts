@@ -204,7 +204,7 @@ export function effectsChain(s: EffectsSettings, video: [number, number] | null,
         break;
     case 'halftone':
         scale(out);
-        shader('halftone', out, {dot: s.halftone.dot, cmyk: s.halftone.ink === 'cmyk' ? 1 : 0});
+        shader('halftone', out, {dotsize: s.halftone.dot, cmyk: s.halftone.ink === 'cmyk' ? 1 : 0});
         break;
     case 'crt':
         scale(out);

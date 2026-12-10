@@ -15,7 +15,8 @@ const GL_CAPS = 'video/x-raw(memory:GLMemory),format=RGBA';
 /** The shipped fragment shaders, read from the files next to this module. */
 export function loadAsciiShader(): AsciiShaders {
     const read = (name: string): string => {
-        const [, bytes] = Gio.File.new_for_uri(import.meta.url).get_parent()!.get_child(name).load_contents(null);
+        const dir = Gio.File.new_for_uri(import.meta.url).get_parent()!.get_child('effects');
+        const [, bytes] = dir.get_child(name).load_contents(null);
         return new TextDecoder().decode(bytes);
     };
     return {bloom: read('ascii-bloom.frag'), main: read('ascii.frag')};

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Regenerates the glyph tables of the ASCII shader (src/renderer/ascii.frag) from a monospace font.
+# Regenerates the glyph tables of the ASCII shader (src/renderer/effects/ascii.frag and rain.frag) from a monospace font.
 #
 # Usage: tools/gen-ascii-glyphs.py <font.ttf> <font-license.txt> [shader.frag]
 #
@@ -67,8 +67,8 @@ def main():
     if len(sys.argv) not in (3, 4):
         sys.exit(__doc__ or 'usage: gen-ascii-glyphs.py <font.ttf> <font-license.txt> [shader.frag]')
     font_path, license_path = sys.argv[1], sys.argv[2]
-    shader = sys.argv[3] if len(sys.argv) == 4 else os.path.join(os.path.dirname(__file__), '..', 'src', 'renderer',
-                                                                  'ascii.frag')
+    here = os.path.join(os.path.dirname(__file__), '..', 'src', 'renderer', 'effects')
+    shaders = [sys.argv[3]] if len(sys.argv) == 4 else [os.path.join(here, 'ascii.frag'), os.path.join(here, 'rain.frag')]
     small = {ch: rasterize(font_path, ch, 6, 10) for ch in RAMP_CHARS}
     large = {ch: rasterize(font_path, ch, 12, 20) for ch in RAMP_CHARS}
     ramp_small = sorted(RAMP_CHARS, key=lambda c: ink(small[c]))
@@ -90,15 +90,16 @@ def main():
     out += glsl_function('glyphLarge', large, ramp_large, 1)
     out.append(END)
 
-    with open(shader) as f:
-        text = f.read()
-    a, b = text.find(BEGIN), text.find(END)
-    if a < 0 or b < a:
-        sys.exit(f'gen-ascii-glyphs: {shader} has no "{BEGIN}" … "{END}" block')
-    text = text[:a] + '\n'.join(out) + text[b + len(END):]
-    with open(shader, 'w') as f:
-        f.write(text)
-    print(f'wrote {len(RAMP_CHARS)} glyphs (6x10 and 12x20) into {shader}')
+    for shader in shaders:
+        with open(shader) as f:
+            text = f.read()
+        a, b = text.find(BEGIN), text.find(END)
+        if a < 0 or b < a:
+            sys.exit(f'gen-ascii-glyphs: {shader} has no "{BEGIN}" … "{END}" block')
+        text = text[:a] + '\n'.join(out) + text[b + len(END):]
+        with open(shader, 'w') as f:
+            f.write(text)
+        print(f'wrote {len(RAMP_CHARS)} glyphs (6x10 and 12x20) into {shader}')
 
 
 if __name__ == '__main__':
