@@ -7,6 +7,9 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 import {FIT_MODES, type FitMode} from './common/fit-mode.js';
 import {parseRendererStatus, statusNotice} from './common/renderer-status.js';
 import {ASCII_CELL_MAX, ASCII_CELL_MIN} from './common/ascii.js';
+import {HALFTONE_INKS, PIXEL_PALETTES, RAIN_COLORS, SKETCH_PAPERS, STYLE_IDS, effectsActive, type StyleId}
+    from './common/effects.js';
+import {EFFECT_KEYS, readEffects} from './common/effects-settings.js';
 import {applyLanguage, listLanguages} from './common/i18n-files.js';
 import {_} from './common/i18n.js';
 import {WINDOW_PAUSE_MODES, BATTERY_PAUSE_MODES, parseBatteryPauseMode} from './core/pause-policy.js';
@@ -206,7 +209,7 @@ function endLabeledSlider(settings: Gio.Settings, key: string, lower: number, up
  */
 /** Drop-down row whose subtitle shows the help of the selected choice. */
 function dropDownRow(title: string, labels: readonly string[], help: readonly string[], narrow: Narrow):
-    {row: Gtk.Widget; drop: Gtk.DropDown; show: () => void} {
+    {row: Gtk.Widget; drop: Gtk.DropDown; show: () => void; subtitle: Gtk.Label} {
     const drop = new Gtk.DropDown({model: Gtk.StringList.new([...labels])});
     drop.set_list_factory(menuFactory(drop));
     const {row, subtitle} = adaptiveRow(title, drop, narrow);
@@ -215,7 +218,7 @@ function dropDownRow(title: string, labels: readonly string[], help: readonly st
         drop.set_tooltip_text(labels[drop.selected] ?? null);
     };
     drop.connect('notify::selected', show);
-    return {row, drop, show};
+    return {row, drop, show, subtitle};
 }
 
 function choiceRow(settings: Settings, key: string, title: string, labels: readonly string[], help: readonly string[],
@@ -393,26 +396,7 @@ export default class MabelPreferences extends ExtensionPreferences {
         bindToggleGroup(settings, 'fit-mode', fitGroup, FIT_MODES, s => s, handlers);
         showFitHelp();
 
-        const ascii = new Adw.ExpanderRow({title: _('ASCII mode'), show_enable_switch: true});
-        group.add(ascii);
-        settings.bind('ascii-mode', ascii, 'enable-expansion', Gio.SettingsBindFlags.DEFAULT);
-        const showAsciiStatus = (): void => {
-            const status = parseRendererStatus(
-                settings.get_value('renderer-status').deepUnpack() as Record<string, string>);
-            ascii.set_subtitle(status.effectError !== '' ? _('The effect could not start; the video plays normally')
-                : _('Draws the video as glowing characters. Uses more GPU'));
-        };
-        showAsciiStatus();
-        handlers.push(settings.connect('changed::renderer-status', showAsciiStatus));
-        ascii.add_row(adaptiveRow(_('Character size'),
-            endLabeledSlider(settings, 'ascii-cell-size', ASCII_CELL_MIN, ASCII_CELL_MAX, _('Fine'), _('Large')), narrow).row);
-        ascii.add_row(adaptiveRow(_('Glow'), endLabeledSlider(settings, 'ascii-glow', 0, 100, _('None'), _('Strong')),
-            narrow).row);
-        const darkCharacters = new Adw.SwitchRow({
-            title: _('Characters in dark areas'), subtitle: _('When off, dark areas stay black'),
-        });
-        ascii.add_row(darkCharacters);
-        settings.bind('ascii-dark-characters', darkCharacters, 'active', Gio.SettingsBindFlags.DEFAULT);
+        page.add(this.effectsGroup(settings, handlers, narrow));
 
         const sound = new Adw.PreferencesGroup({title: _('Sound')});
         page.add(sound);
@@ -495,16 +479,131 @@ export default class MabelPreferences extends ExtensionPreferences {
         });
         advanced.add_row(offload);
         settings.bind('graphics-offload', offload, 'active', Gio.SettingsBindFlags.DEFAULT);
-        // ASCII frames are GL textures, not DMA-BUFs, so offload cannot engage while the effect runs.
+        // Effect frames are GL textures, not DMA-BUFs, so offload cannot engage while any effect runs.
         const offloadHelp = offload.subtitle ?? '';
         const syncOffload = (): void => {
-            const ascii = settings.get_boolean('ascii-mode');
-            offload.set_sensitive(!ascii);
-            offload.set_subtitle(ascii ? _('No effect while ASCII mode is on') : offloadHelp);
+            const effects = effectsActive(readEffects(settings, 'blue'));
+            offload.set_sensitive(!effects);
+            offload.set_subtitle(effects ? _('No effect while video effects are on') : offloadHelp);
         };
         syncOffload();
-        handlers.push(settings.connect('changed::ascii-mode', syncOffload));
+        for (const key of EFFECT_KEYS)
+            handlers.push(settings.connect(`changed::${key}`, syncOffload));
         return page;
+    }
+
+    /**
+     * "Effects": one style at a time (only the controls of the chosen style show) and four adjustments that stack on
+     * top of it, each with its own switch. The Style row shows why an effect could not start, if it could not.
+     */
+    private effectsGroup(settings: Settings, handlers: number[], narrow: Narrow): Adw.PreferencesGroup {
+        const group = new Adw.PreferencesGroup({title: _('Effects')});
+        const slider = (key: string, title: string, lo: number, hi: number, left: string, right: string):
+            Adw.PreferencesRow => adaptiveRow(title, endLabeledSlider(settings, key, lo, hi, left, right), narrow).row;
+        const toggle = (key: string, title: string, subtitle = ''): Adw.SwitchRow => {
+            const row = new Adw.SwitchRow({title, subtitle});
+            settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
+            return row;
+        };
+        const choice = (key: string, title: string, values: readonly string[], labels: string[]): Gtk.Widget =>
+            choiceRow(settings, key, title, labels, labels.map(() => ''), values, v => v, handlers, narrow);
+
+        const styleLabels = [_('None'), _('ASCII'), _('Pixel art'), _('Halftone'), _('CRT monitor'), _('Letter rain'),
+            _('LED panel'), _('Oil painting'), _('Pencil sketch'), _('Poster'), _('Glitch / VHS')];
+        const styleHelp: Record<StyleId, string> = {
+            none: _('The video as it is'),
+            ascii: _('Draws the video as glowing characters. Uses more GPU'),
+            pixel: _('Big square pixels with a retro palette'),
+            halftone: _('Printed dots, like a comic or a newspaper'),
+            crt: _('An old tube screen: curved glass and scanlines'),
+            rain: _('Falling letters that follow the picture'),
+            led: _('A wall of round LEDs'),
+            oil: _('Brush strokes, like a painting. Uses more GPU'),
+            sketch: _('Pencil lines and hatching on paper'),
+            poster: _('Flat bands of light with outlines'),
+            glitch: _('Torn, shifting lines, like a worn VHS tape'),
+        };
+        const {row: styleRow, drop, subtitle} = dropDownRow(_('Style'), styleLabels, [], narrow);
+        group.add(styleRow);
+        bindDropDown(settings, 'effect-style', drop, STYLE_IDS, s => s, handlers);
+
+        const rows: Record<StyleId, Gtk.Widget[]> = {
+            none: [],
+            ascii: [
+                slider('ascii-cell-size', _('Character size'), ASCII_CELL_MIN, ASCII_CELL_MAX, _('Fine'), _('Large')),
+                slider('ascii-glow', _('Glow'), 0, 100, _('None'), _('Strong')),
+                toggle('ascii-dark-characters', _('Characters in dark areas'), _('When off, dark areas stay black')),
+            ],
+            pixel: [
+                slider('pixel-block-size', _('Pixel size'), 2, 32, _('Fine'), _('Large')),
+                choice('pixel-palette', _('Palette'), PIXEL_PALETTES, [_('PICO-8'), _('Game Boy'), _('Colors of the video')]),
+                toggle('pixel-dither', _('Dithering'), _('A pattern that blends the colors')),
+            ],
+            halftone: [
+                choice('halftone-ink', _('Ink'), HALFTONE_INKS, [_('Black and white'), _('Full color (CMYK)')]),
+                slider('halftone-dot-size', _('Dot size'), 4, 24, _('Fine'), _('Large')),
+            ],
+            crt: [
+                slider('crt-curvature', _('Curvature'), 0, 100, _('Flat'), _('Curved')),
+                slider('crt-scanlines', _('Scanlines'), 0, 100, _('None'), _('Strong')),
+            ],
+            rain: [
+                slider('rain-speed', _('Speed'), 0, 100, _('Slow'), _('Fast')),
+                choice('rain-color', _('Color'), RAIN_COLORS, [_('Green'), _('Amber'), _('Accent color'),
+                    _('Colors of the video')]),
+                slider('rain-cell-size', _('Letter size'), 10, 32, _('Small'), _('Large')),
+            ],
+            led: [slider('led-size', _('LED size'), 6, 32, _('Fine'), _('Large'))],
+            oil: [slider('oil-brush', _('Brush size'), 2, 12, _('Fine'), _('Large'))],
+            sketch: [
+                slider('sketch-hatching', _('Hatching'), 0, 100, _('None'), _('Dense')),
+                choice('sketch-paper', _('Paper'), SKETCH_PAPERS, [_('Light'), _('Dark')]),
+            ],
+            poster: [
+                slider('poster-levels', _('Bands of light'), 2, 8, _('Few'), _('Many')),
+                toggle('poster-outline', _('Outlines')),
+            ],
+            glitch: [
+                slider('glitch-frequency', _('Tears'), 0, 100, _('Rare'), _('Frequent')),
+                slider('glitch-intensity', _('Intensity'), 0, 100, _('Subtle'), _('Strong')),
+            ],
+        };
+        for (const widgets of Object.values(rows))
+            for (const w of widgets)
+                group.add(w);
+        const showStyle = (): void => {
+            const style = STYLE_IDS[drop.selected] ?? 'none';
+            for (const id of STYLE_IDS)
+                for (const w of rows[id])
+                    w.set_visible(id === style);
+            const status = parseRendererStatus(
+                settings.get_value('renderer-status').deepUnpack() as Record<string, string>);
+            subtitle.set_label(status.effectError !== '' && style !== 'none'
+                ? _('The effect could not start; the video plays normally') : styleHelp[style]);
+        };
+        drop.connect('notify::selected', showStyle);
+        handlers.push(settings.connect('changed::renderer-status', showStyle));
+        showStyle();
+
+        // Adjustments: stack on the style, each with its own switch.
+        const adjustment = (switchKey: string, title: string, subtitle: string, controls: Gtk.Widget[]): void => {
+            const row = new Adw.ExpanderRow({title, subtitle, show_enable_switch: true});
+            group.add(row);
+            settings.bind(switchKey, row, 'enable-expansion', Gio.SettingsBindFlags.DEFAULT);
+            for (const c of controls)
+                row.add_row(c);
+        };
+        adjustment('effect-blur', _('Blur'), _('Softens the picture. Uses more GPU'),
+            [slider('blur-radius', _('Amount'), 2, 64, _('Slight'), _('Strong'))]);
+        adjustment('effect-dim', _('Dim'), _('Darkens and drains the color, so windows stand out'), [
+            slider('dim-darken', _('Darken'), 0, 90, _('Slight'), _('Strong')),
+            slider('dim-desaturate', _('Remove color'), 0, 100, _('Slight'), _('All')),
+        ]);
+        adjustment('effect-accent', _('Accent color'), _('Tints the video with the accent color of your desktop'),
+            [slider('accent-strength', _('Strength'), 0, 100, _('Subtle'), _('Full'))]);
+        adjustment('effect-vignette', _('Vignette'), _('Darker corners'),
+            [slider('vignette-strength', _('Strength'), 0, 100, _('Subtle'), _('Strong'))]);
+        return group;
     }
 
     /**
