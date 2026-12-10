@@ -1,10 +1,10 @@
 import Gst from 'gi://Gst?version=1.0';
 import type Gdk from 'gi://Gdk?version=4.0';
 import {isHardwareKlass, isVideoDecoderKlass} from '../../common/decoder.js';
-import {asciiGeometry, type AsciiGeometry} from '../../common/ascii.js';
+import {effectsActive, effectsChain, type ChainPlan} from '../../common/effects.js';
 import {makeLogger} from '../../common/log.js';
-import {AsciiBin, loadAsciiShader} from '../ascii-effect.js';
-import {MissingElementError, type AsciiTarget, type Source, type SourceEvents} from './source.js';
+import {EffectsBin} from '../effects-bin.js';
+import {MissingElementError, type EffectsTarget, type Source, type SourceEvents} from './source.js';
 
 Gst.init(null as unknown as string[]); // typings reject null, GJS requires it
 
@@ -47,13 +47,16 @@ export class VideoSource implements Source {
     private resyncAfterSeek = false;
     /** Last position a query returned in this load(); the fallback when a query fails. */
     private lastPositionNs: number | undefined;
-    /** The real video sink; inside the ASCII bin while the effect is on. */
+    /** The real video sink; inside the effects bin while effects are on. */
     private readonly plainSink: Gst.Element;
-    /** ASCII effect state; geometry is null until the video size is known (first preroll of a load). */
-    /** `videoSize`: the clip's size once its caps were seen; kept because READY clears them before a restart. */
-    private ascii: {chain: AsciiBin; target: AsciiTarget; geometry: AsciiGeometry | null;
-        videoSize: [number, number] | null} | null = null;
-    /** The target whose effect failed; not retried until the settings or monitor change. */
+    /**
+     * Effects state. `videoSize` is the clip's size once its caps were seen (null until the first preroll of a load:
+     * the chain is open until then); kept because READY clears the caps before a restart.
+     */
+    private fx: {chain: EffectsBin; target: EffectsTarget; videoSize: [number, number] | null} | null = null;
+    /** Seconds of the loops already played: animated effects add it to the buffer time so a loop never makes them jump. */
+    private timeOffsetS = 0;
+    /** The target whose effects failed; not retried until the settings or monitor change. */
     private failedTarget: string | null = null;
 
     constructor(
@@ -61,7 +64,8 @@ export class VideoSource implements Source {
         sinkFactory: () => Gst.Element | null = () => Gst.ElementFactory.make('gtk4paintablesink', null),
         private readonly audioSinkFactory: () => Gst.Element | null = () => Gst.ElementFactory.make('autoaudiosink', null),
         private readonly fallbackSinkFactory: () => Gst.Element | null = () => Gst.ElementFactory.make('fakesink', null),
-        private readonly asciiBinFactory: (sink: Gst.Element) => AsciiBin = sink => AsciiBin.create(sink, loadAsciiShader()),
+        private readonly effectsBinFactory: (sink: Gst.Element, plan: ChainPlan) => EffectsBin =
+            (sink, plan) => EffectsBin.create(sink, plan),
     ) {
         const sink = sinkFactory();
         if (!sink)
@@ -87,8 +91,8 @@ export class VideoSource implements Source {
             this.bus.connect('message::async-done', () => this.onAsyncDone()),
             this.bus.connect('message::error', (_bus: Gst.Bus, msg: Gst.Message) => {
                 const [err] = msg.parse_error();
-                if (this.ascii?.chain.contains(msg.src)) {
-                    this.effectFailed(err?.message ?? 'unknown ASCII effect error');
+                if (this.fx?.chain.contains(msg.src)) {
+                    this.effectFailed(err?.message ?? 'unknown effects error');
                     return;
                 }
                 if (!this.audioFailed && this.isFromAudioSink(msg)) {
@@ -106,6 +110,7 @@ export class VideoSource implements Source {
             return;
         this.wantPlaying = false;
         this.reported = false;
+        this.timeOffsetS = 0;
         if (this.audioFailed)
             this.retryAudio();
         this.startPipeline(uri, startNs, true);
@@ -153,54 +158,68 @@ export class VideoSource implements Source {
             log.warn('resync seek after turning the sound on failed');
     }
 
-    setAscii(target: AsciiTarget | null): void {
+    setEffects(target: EffectsTarget | null): void {
         if (this.disposed)
             return;
-        if (target === null) {
+        if (target === null || !effectsActive(target.settings)) {
             this.failedTarget = null;
-            if (this.ascii)
+            if (this.fx)
                 this.swapToPlainSink();
             return;
         }
         if (this.failedTarget === JSON.stringify(target))
             return;
         this.failedTarget = null;
-        if (!this.ascii) {
-            const at = this.currentPosition(); // before NULL: the position query fails afterwards
-            let chain: AsciiBin;
-            try {
-                // Built around the real sink, so it must leave the playbin first (NULL, then unset).
-                this.detachSink();
-                chain = this.asciiBinFactory(this.plainSink);
-            } catch (e) {
-                this.pipeline.set_property('video-sink', this.plainSink);
-                this.restart(at);
-                this.failedTarget = JSON.stringify(target);
-                this.events.onEffectFailed(e instanceof Error ? e.message : String(e));
-                return;
-            }
-            chain.setUniforms(target.settings);
-            this.ascii = {chain, target, geometry: null, videoSize: null};
-            this.pipeline.set_property('video-sink', chain.bin);
-            this.restart(at);
+        const videoSize = this.fx?.videoSize ?? null;
+        const plan = this.planFor(target, videoSize);
+        if (!this.fx || plan.structure !== this.fx.chain.structure) {
+            this.buildChain(target, plan, videoSize);
             return;
         }
-        const old = this.ascii.target;
-        this.ascii.target = target;
-        this.ascii.chain.setUniforms(target.settings);
-        const sized = old.settings.cellPx === target.settings.cellPx && old.monitorW === target.monitorW &&
-            old.monitorH === target.monitorH && old.fit === target.fit;
-        if (sized || this.ascii.geometry === null)
-            return; // glow/dark only (live), or the first preroll still has to size the chain
-        const at = this.currentPosition(); // before applyGeometry leaves the pipeline in READY
-        if (this.applyGeometry())
-            this.restart(at);
+        this.fx.target = target;
+        if (videoSize === null || !this.fx.chain.resizes(plan)) {
+            this.fx.chain.apply(plan); // uniforms only (or the first preroll still has to size the chain): live
+            return;
+        }
+        const at = this.currentPosition(); // before READY: the position query fails afterwards
+        // READY first: a playing pipeline keeps pushing buffers, and one through the new caps would fail to negotiate
+        // (glupload refuses a live size change), posting an error that lands after the restart.
+        this.pipeline.set_state(Gst.State.READY);
+        this.fx.chain.apply(plan);
+        this.restart(at);
     }
 
-    /** Back to the plain sink after the effect was on. */
+    private planFor(target: EffectsTarget, videoSize: [number, number] | null): ChainPlan {
+        return effectsChain(target.settings, videoSize, target, {timeOffsetS: this.timeOffsetS});
+    }
+
+    /** A new chain around the real sink (first effects, or another structure); falls back to the plain sink on failure. */
+    private buildChain(target: EffectsTarget, plan: ChainPlan, videoSize: [number, number] | null): void {
+        const at = this.currentPosition(); // before NULL: the position query fails afterwards
+        const old = this.fx?.chain;
+        this.fx = null;
+        // The chain is built around the real sink, so the sink must leave the playbin (NULL, then unset) and the old chain.
+        this.detachSink();
+        old?.releaseSink();
+        let chain: EffectsBin;
+        try {
+            chain = this.effectsBinFactory(this.plainSink, plan);
+        } catch (e) {
+            this.pipeline.set_property('video-sink', this.plainSink);
+            this.restart(at);
+            this.failedTarget = JSON.stringify(target);
+            this.events.onEffectFailed(e instanceof Error ? e.message : String(e));
+            return;
+        }
+        this.fx = {chain, target, videoSize};
+        this.pipeline.set_property('video-sink', chain.bin);
+        this.restart(at);
+    }
+
+    /** Back to the plain sink after effects were on. */
     private swapToPlainSink(): void {
-        const chain = this.ascii!.chain;
-        this.ascii = null;
+        const chain = this.fx!.chain;
+        this.fx = null;
         const at = this.currentPosition();
         this.detachSink();
         chain.releaseSink();
@@ -208,7 +227,7 @@ export class VideoSource implements Source {
         this.restart(at);
     }
 
-    /** NULL and no video sink: the current sink (plain or the ASCII bin) leaves the playbin. */
+    /** NULL and no video sink: the current sink (plain or the effects bin) leaves the playbin. */
     private detachSink(): void {
         this.pipeline.set_state(Gst.State.NULL);
         // set_property() cannot take null for an object property in GJS; the property setter can.
@@ -216,41 +235,51 @@ export class VideoSource implements Source {
     }
 
     private effectFailed(message: string): void {
-        if (!this.ascii)
+        if (!this.fx)
             return;
-        log.warn(`ASCII effect failed, playing the plain video: ${message}`);
-        this.failedTarget = JSON.stringify(this.ascii.target);
+        log.warn(`video effects failed, playing the plain video: ${message}`);
+        this.failedTarget = JSON.stringify(this.fx.target);
         this.swapToPlainSink();
         this.events.onEffectFailed(message);
     }
 
     /**
-     * Sizes the chain from the video size on its input; true when the geometry changed, and then the pipeline is left
-     * in READY for the caller to prepare it again.
+     * Sizes the chain from the video size on its input; true when a size changed, and then the pipeline is left in
+     * READY for the caller to prepare it again.
      */
-    private applyGeometry(): boolean {
-        if (!this.ascii)
+    private sizeChain(): boolean {
+        if (!this.fx)
             return false;
-        const caps = this.ascii.chain.bin.get_static_pad('sink')?.get_current_caps()?.get_structure(0);
+        const caps = this.fx.chain.bin.get_static_pad('sink')?.get_current_caps()?.get_structure(0);
         const [okW, cw] = caps?.get_int('width') ?? [false, 0];
         const [okH, ch] = caps?.get_int('height') ?? [false, 0];
         if (okW && okH && cw > 0 && ch > 0)
-            this.ascii.videoSize = [cw, ch];
+            this.fx.videoSize = [cw, ch];
         // A second change before the restart prerolled finds no caps (READY cleared them): use the size seen before.
-        if (!this.ascii.videoSize)
+        if (!this.fx.videoSize)
             return false;
-        const [w, h] = this.ascii.videoSize;
-        const t = this.ascii.target;
-        const g = asciiGeometry(t.fit, w, h, t.monitorW, t.monitorH, t.settings.cellPx);
-        if (JSON.stringify(g) === JSON.stringify(this.ascii.geometry))
+        const plan = this.planFor(this.fx.target, this.fx.videoSize);
+        if (!this.fx.chain.resizes(plan)) {
+            this.fx.chain.apply(plan);
             return false;
-        this.ascii.geometry = g;
-        // READY first: a playing pipeline keeps pushing buffers, and one through the new caps would fail to negotiate
-        // (glupload refuses a live size change), posting an error that lands after the restart.
+        }
         this.pipeline.set_state(Gst.State.READY);
-        this.ascii.chain.setGeometry(g);
-        log.info(`ASCII effect: video ${w}x${h} -> ${g.outW}x${g.outH}, grid ${g.gridW}x${g.gridH}`);
+        this.fx.chain.apply(plan);
+        const [w, h] = this.fx.videoSize;
+        log.info(`video effects: video ${w}x${h}, chain ${plan.structure}`);
         return true;
+    }
+
+    /** Adds the position reached to the animation clock before a loop restart seeks back to the start. */
+    private addLoopToTimeOffset(): void {
+        let ns = this.queryPosition();
+        if (ns === null) {
+            const [ok, duration] = this.pipeline.query_duration(Gst.Format.TIME);
+            ns = ok && duration > 0 ? duration : 0;
+        }
+        this.timeOffsetS += ns / 1_000_000_000;
+        if (this.fx?.videoSize)
+            this.fx.chain.apply(this.planFor(this.fx.target, this.fx.videoSize)); // same sizes: uniforms only
     }
 
     /** Position to come back to after a reconfiguration. */
@@ -277,7 +306,7 @@ export class VideoSource implements Source {
         this.pipeline.set_property('volume', linear);
     }
 
-    /** `newClip`: the video may have another size, so the ASCII chain opens its sizes to learn it again. */
+    /** `newClip`: the video may have another size, so the effects chain opens its sizes to learn it again. */
     private startPipeline(uri: string, startNs?: number, newClip = false): void {
         this.uri = uri;
         this.prerolled = false;
@@ -289,10 +318,9 @@ export class VideoSource implements Source {
         // READY discards the previous preroll and any pending seek, so a new uri takes effect on a live pipeline.
         this.pipeline.set_state(Gst.State.READY);
         // Sizes fixed for the previous clip would scale this one into its shape; open caps are only safe in READY.
-        if (newClip && this.ascii) {
-            this.ascii.geometry = null;
-            this.ascii.videoSize = null;
-            this.ascii.chain.setGeometry(null);
+        if (newClip && this.fx) {
+            this.fx.videoSize = null;
+            this.fx.chain.apply(this.planFor(this.fx.target, null));
         }
         this.applyFlags();
         this.pipeline.set_property('uri', uri);
@@ -344,6 +372,7 @@ export class VideoSource implements Source {
     seekStart(): void {
         if (this.disposed)
             return;
+        this.addLoopToTimeOffset();
         const ok = this.pipeline.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT, 0);
         if (!ok)
             log.warn('seek to start failed');
@@ -417,9 +446,9 @@ export class VideoSource implements Source {
             this.reportDecoder();
             this.events.onAudioTrack((this.pipeline as unknown as {n_audio: number}).n_audio > 0);
         }
-        // The ASCII chain went through with open sizes to learn the video size: size it and prepare again (the
+        // The effects chain went through with open sizes to learn the video size: size it and prepare again (the
         // start position, middle frame and onPrerolled then happen on that second preroll).
-        if (this.ascii && this.ascii.geometry === null && this.applyGeometry()) {
+        if (this.fx && this.fx.videoSize === null && this.sizeChain()) {
             this.restart(this.startNs);
             return;
         }
@@ -469,6 +498,7 @@ export class VideoSource implements Source {
 
     private onEos(): void {
         this.loops++;
+        this.addLoopToTimeOffset();
         const ok = this.pipeline.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT, 0);
         if (!ok)
             log.warn('seek to start after EOS failed; the video will stay frozen');

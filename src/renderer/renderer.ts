@@ -4,7 +4,8 @@ import type Gdk from 'gi://Gdk?version=4.0';
 import type {FailureCode, OutputSpec} from '../common/control-protocol.js';
 import {Fader} from './fader.js';
 import type {RendererControl} from './control-service.js';
-import {MissingElementError, type AsciiTarget, type Source, type SourceEvents} from './sources/source.js';
+import {EFFECTS_DEFAULTS} from '../common/effects.js';
+import {MissingElementError, type EffectsTarget, type Source, type SourceEvents} from './sources/source.js';
 
 export interface RendererDeps {
     makeSource(events: SourceEvents): Source;
@@ -96,10 +97,12 @@ export class Renderer implements RendererControl {
 
     /** The source's ASCII target: null with the effect off or before the monitor size is known. */
     private sendAscii(output: Output): void {
-        const target: AsciiTarget | null = this.ascii && output.monitorSize
-            ? {settings: this.ascii, monitorW: output.monitorSize[0], monitorH: output.monitorSize[1], fit: this.fit}
+        // Bridge until SetEffects replaces SetAscii on the wire.
+        const target: EffectsTarget | null = this.ascii && output.monitorSize
+            ? {settings: {...EFFECTS_DEFAULTS, style: 'ascii', ascii: this.ascii}, monitorW: output.monitorSize[0],
+                monitorH: output.monitorSize[1], fit: this.fit}
             : null;
-        output.source.setAscii(target);
+        output.source.setEffects(target);
     }
 
     setOffload(enabled: boolean): void {

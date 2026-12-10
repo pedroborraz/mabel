@@ -92,16 +92,29 @@ export class EffectsBin {
         let resized = false;
         plan.steps.forEach((step: ChainStep, i) => {
             const {shader, filter} = this.passes[i];
-            const caps = capsFor(step.size);
-            const before = (filter as unknown as {caps: Gst.Caps | null}).caps?.to_string();
-            if (before !== caps.to_string()) {
-                filter.set_property('caps', caps);
+            if (this.differs(i, step)) {
+                filter.set_property('caps', capsFor(step.size));
                 resized = true;
             }
             if (shader && step.kind === 'shader')
                 shader.set_property('uniforms', structure(step.uniforms));
         });
         return resized;
+    }
+
+    /**
+     * Whether `apply(plan)` would change a size, without changing anything: the caller leaves a playing pipeline for
+     * READY first, because a size changed under a playing pipeline fails to negotiate.
+     */
+    resizes(plan: ChainPlan): boolean {
+        if (plan.structure !== this.structure)
+            throw new Error(`effects chain structure changed: ${this.structure} → ${plan.structure}`);
+        return plan.steps.some((step, i) => this.differs(i, step));
+    }
+
+    private differs(i: number, step: ChainStep): boolean {
+        const now = (this.passes[i].filter as unknown as {caps: Gst.Caps | null}).caps?.to_string();
+        return now !== capsFor(step.size).to_string();
     }
 
     /** Whether a bus message came from inside this chain. */

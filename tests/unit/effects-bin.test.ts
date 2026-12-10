@@ -299,3 +299,15 @@ test('an empty plan links the sink directly', () => {
         p.set_state(Gst.State.NULL);
     }
 });
+
+test('resizes tells in advance whether apply would change a size, and changes nothing', () => {
+    if (!glAvailable())
+        return;
+    const sink = Gst.ElementFactory.make('fakesink', null)!;
+    const fx = EffectsBin.create(sink, planFor({...EFFECTS_DEFAULTS, style: 'crt'}, 64, 48));
+    const bigger = planFor({...EFFECTS_DEFAULTS, style: 'crt'}, 64, 48, 128, 96);
+    assertEqual(fx.resizes(bigger), true);
+    assertEqual(fx.resizes(bigger), true, 'asking twice changes nothing');
+    assertEqual(fx.apply(bigger), true);
+    assertEqual(fx.resizes(bigger), false);
+});

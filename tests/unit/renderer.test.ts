@@ -1,8 +1,11 @@
 import {test, assert, assertEqual, assertThrows} from '../harness.js';
 import {Renderer, type RendererDeps} from '../../src/renderer/renderer.js';
 import {FADE_STEP_MS} from '../../src/renderer/fader.js';
+import {MissingElementError, type EffectsTarget, type Source, type SourceEvents} from '../../src/renderer/sources/source.js';
 import type {FitMode} from '../../src/common/fit-mode.js';
-import {MissingElementError, type AsciiTarget, type Source, type SourceEvents} from '../../src/renderer/sources/source.js';
+import type {AsciiSettings} from '../../src/common/ascii.js';
+
+interface AsciiTarget { settings: AsciiSettings; monitorW: number; monitorH: number; fit: FitMode }
 
 class FakeSource implements Source {
     readonly paintable = null;
@@ -22,7 +25,11 @@ class FakeSource implements Source {
     setAudio(on: boolean): void { this.audio.push(on); this.calls.push(`setAudio:${on}`); }
     setVolume(v: number): void { this.volumes.push(v); }
     readonly ascii: (AsciiTarget | null)[] = [];
-    setAscii(t: AsciiTarget | null): void { this.ascii.push(t); }
+    /** Task 6 ports these tests to SetEffects; until then the ASCII view of the target is what they check. */
+    setEffects(t: EffectsTarget | null): void {
+        this.ascii.push(t && t.settings.style === 'ascii'
+            ? {settings: t.settings.ascii, monitorW: t.monitorW, monitorH: t.monitorH, fit: t.fit} : null);
+    }
     effectFailed(message: string): void { this.events.onEffectFailed(message); }
     track(present: boolean): void { this.events.onAudioTrack(present); }
     audioLost(): void { this.events.onAudioLost('sink died'); }

@@ -1,9 +1,8 @@
 import type Gdk from 'gi://Gdk?version=4.0';
-import type {AsciiSettings} from '../../common/ascii.js';
-import type {FitMode} from '../../common/fit-mode.js';
+import type {ChainTarget, EffectsSettings} from '../../common/effects.js';
 
-/** What the ASCII effect needs to size itself: the settings and the physical size of the monitor and fit mode. */
-export interface AsciiTarget { settings: AsciiSettings; monitorW: number; monitorH: number; fit: FitMode }
+/** What the effects need to size themselves: the settings and the physical size of the monitor and fit mode. */
+export interface EffectsTarget extends ChainTarget { settings: EffectsSettings }
 
 export interface SourceEvents {
     onError(code: string, message: string): void;
@@ -15,7 +14,7 @@ export interface SourceEvents {
     onAudioTrack(present: boolean): void;
     /** Once per failure: the audio sink failed; the source fell back to a silent sink and keeps playing video. */
     onAudioLost(message: string): void;
-    /** The ASCII effect failed (missing GL element, shader error); the source is already back to the plain video. */
+    /** The video effects failed (missing GL element, shader error); the source is already back to the plain video. */
     onEffectFailed(message: string): void;
 }
 
@@ -35,8 +34,8 @@ export interface Source {
     setAudio(enabled: boolean): void;
     /** Linear volume handed to the pipeline (the caller applies any perceptual curve). */
     setVolume(linear: number): void;
-    /** ASCII effect on (with what it needs to size itself) or off (null). Keeps the position and play state. */
-    setAscii(target: AsciiTarget | null): void;
+    /** Effects on (with what they need to size themselves) or off (null, or nothing active). Keeps position and play state. */
+    setEffects(target: EffectsTarget | null): void;
     /** NULL, removes the bus watch. Idempotent. */
     dispose(): void;
 }
