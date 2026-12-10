@@ -1,10 +1,9 @@
-import {normalizeAscii, type AsciiSettings} from '../common/ascii.js';
 import {parseFitMode, type FitMode} from '../common/fit-mode.js';
 import type Gdk from 'gi://Gdk?version=4.0';
 import type {FailureCode, OutputSpec} from '../common/control-protocol.js';
 import {Fader} from './fader.js';
 import type {RendererControl} from './control-service.js';
-import {EFFECTS_DEFAULTS} from '../common/effects.js';
+import {effectsActive, effectsFrameTag, normalizeEffects, type EffectsSettings} from '../common/effects.js';
 import {MissingElementError, type EffectsTarget, type Source, type SourceEvents} from './sources/source.js';
 
 export interface RendererDeps {
@@ -18,7 +17,7 @@ export interface RendererDeps {
     emitDecoder(monitor: number, factory: string, hardware: boolean): void;
     emitPosition(monitor: number, ns: number): void;
     emitAudioTrack(monitor: number, present: boolean): void;
-    /** The ASCII effect could not run on this monitor; its video keeps playing without it. */
+    /** The video effects could not run on this monitor; its video keeps playing without them. */
     emitEffectFailed(monitor: number, message: string): void;
     /** Repeating timer; returns the cancel function. */
     every(ms: number, fn: () => void): () => void;
@@ -42,7 +41,7 @@ interface Output {
     audioOn: boolean;
     /** pause() was issued and no play() since. */
     hardPaused: boolean;
-    /** Physical size of the monitor, once the window knows it (the ASCII effect is sized from it). */
+    /** Physical size of the monitor, once the window knows it (the video effects are sized from it). */
     monitorSize: [number, number] | null;
 }
 
@@ -64,7 +63,7 @@ export class Renderer implements RendererControl {
     private readonly paused = new Set<number>();
     private fit: FitMode = 'fill';
     private offload = true;
-    private ascii: AsciiSettings | null = null;
+    private effects: EffectsSettings | null = null;
     private soundMonitor = -1;
     private volume = 0;
     private muted = false;
@@ -80,27 +79,29 @@ export class Renderer implements RendererControl {
         this.fit = parseFitMode(mode);
         for (const output of this.outputs.values()) {
             output.window.setFit(this.fit);
-            this.sendAscii(output);
+            this.sendEffects(output);
         }
     }
 
-    setAscii(enabled: boolean, cellPx: number, glow: number, darkCharacters: boolean): void {
+    /** The video effects as JSON; invalid JSON means no effects. */
+    setEffects(json: string): void {
         if (this.quitting)
             return;
-        this.ascii = enabled ? normalizeAscii(cellPx, glow, darkCharacters) : null;
-        const s = this.ascii;
-        this.deps.log?.(s ? `SetAscii enabled=true cell=${s.cellPx} glow=${s.glow} dark=${s.darkCharacters}`
-            : 'SetAscii enabled=false');
+        try {
+            this.effects = normalizeEffects(JSON.parse(json));
+            this.deps.log?.(`SetEffects ${effectsFrameTag(this.effects) || 'none'}`);
+        } catch {
+            this.effects = null;
+            this.deps.log?.('SetEffects invalid JSON, effects off');
+        }
         for (const output of this.outputs.values())
-            this.sendAscii(output);
+            this.sendEffects(output);
     }
 
-    /** The source's ASCII target: null with the effect off or before the monitor size is known. */
-    private sendAscii(output: Output): void {
-        // Bridge until SetEffects replaces SetAscii on the wire.
-        const target: EffectsTarget | null = this.ascii && output.monitorSize
-            ? {settings: {...EFFECTS_DEFAULTS, style: 'ascii', ascii: this.ascii}, monitorW: output.monitorSize[0],
-                monitorH: output.monitorSize[1], fit: this.fit}
+    /** The source's effects target: null with nothing active or before the monitor size is known. */
+    private sendEffects(output: Output): void {
+        const target: EffectsTarget | null = this.effects && effectsActive(this.effects) && output.monitorSize
+            ? {settings: this.effects, monitorW: output.monitorSize[0], monitorH: output.monitorSize[1], fit: this.fit}
             : null;
         output.source.setEffects(target);
     }
@@ -281,7 +282,7 @@ export class Renderer implements RendererControl {
                 onAudioTrack: present => this.deps.emitAudioTrack(monitor, present),
                 onAudioLost: message => this.deps.log?.(`audio lost: ${message}`),
                 onEffectFailed: message => {
-                    this.deps.log?.(`ascii effect failed monitor=${monitor} ${message}`);
+                    this.deps.log?.(`effects failed monitor=${monitor} ${message}`);
                     this.deps.emitEffectFailed(monitor, message);
                 },
                 // A paused monitor never ticks; this is the only way its position reaches the shell (lock resume).
@@ -310,7 +311,7 @@ export class Renderer implements RendererControl {
                 return;
             }
             output.monitorSize = [width, height];
-            this.sendAscii(output);
+            this.sendEffects(output);
         };
         try {
             window = this.deps.makeWindow(monitor, source.paintable, this.fit, this.offload, onMonitorSize);
@@ -321,8 +322,8 @@ export class Renderer implements RendererControl {
         const fader = new Fader(linear => source.setVolume(linear), this.deps.every);
         const output: Output = {uri, source, window, fader, audioOn: false, hardPaused: false, monitorSize: earlySize};
         this.outputs.set(monitor, output);
-        if (this.ascii)
-            this.sendAscii(output);
+        if (this.effects)
+            this.sendEffects(output);
         fader.jump(0);
         if (monitor === this.soundMonitor) {
             output.audioOn = true;

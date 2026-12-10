@@ -10,7 +10,8 @@ export interface RendererControl {
     setSound(monitor: number, volume: number): void;
     setMuted(muted: boolean): void;
     setOffload(enabled: boolean): void;
-    setAscii(enabled: boolean, cellPx: number, glow: number, darkCharacters: boolean): void;
+    /** The video effects as JSON (common/effects.ts serializeEffects); untrusted, the handler normalizes it. */
+    setEffects(json: string): void;
     quit(): void;
 }
 
@@ -72,8 +73,7 @@ export async function connectControl(address: string, handler: RendererControl,
         SetSound: (monitor: number, volume: number) => handler.setSound(monitor, volume),
         SetMuted: (muted: boolean) => handler.setMuted(muted),
         SetOffload: (enabled: boolean) => handler.setOffload(enabled),
-        SetAscii: (enabled: boolean, cellPx: number, glow: number, dark: boolean) =>
-            handler.setAscii(enabled, cellPx, glow, dark),
+        SetEffects: (json: string) => handler.setEffects(json),
         Quit: () => handler.quit(),
     };
     const exported = Gio.DBusExportedObject.wrapJSObject(INTERFACE_XML, impl);

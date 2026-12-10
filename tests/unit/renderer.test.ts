@@ -3,9 +3,7 @@ import {Renderer, type RendererDeps} from '../../src/renderer/renderer.js';
 import {FADE_STEP_MS} from '../../src/renderer/fader.js';
 import {MissingElementError, type EffectsTarget, type Source, type SourceEvents} from '../../src/renderer/sources/source.js';
 import type {FitMode} from '../../src/common/fit-mode.js';
-import type {AsciiSettings} from '../../src/common/ascii.js';
-
-interface AsciiTarget { settings: AsciiSettings; monitorW: number; monitorH: number; fit: FitMode }
+import {EFFECTS_DEFAULTS, serializeEffects, type EffectsSettings} from '../../src/common/effects.js';
 
 class FakeSource implements Source {
     readonly paintable = null;
@@ -24,12 +22,8 @@ class FakeSource implements Source {
     readonly volumes: number[] = [];
     setAudio(on: boolean): void { this.audio.push(on); this.calls.push(`setAudio:${on}`); }
     setVolume(v: number): void { this.volumes.push(v); }
-    readonly ascii: (AsciiTarget | null)[] = [];
-    /** Task 6 ports these tests to SetEffects; until then the ASCII view of the target is what they check. */
-    setEffects(t: EffectsTarget | null): void {
-        this.ascii.push(t && t.settings.style === 'ascii'
-            ? {settings: t.settings.ascii, monitorW: t.monitorW, monitorH: t.monitorH, fit: t.fit} : null);
-    }
+    readonly effects: (EffectsTarget | null)[] = [];
+    setEffects(t: EffectsTarget | null): void { this.effects.push(t); }
     effectFailed(message: string): void { this.events.onEffectFailed(message); }
     track(present: boolean): void { this.events.onAudioTrack(present); }
     audioLost(): void { this.events.onAudioLost('sink died'); }
@@ -467,77 +461,92 @@ test('a reload during a pause fade (still the sound monitor): stays paused, no l
     assertEqual([count(s, 'pause'), last(s.volumes)], [0, 0.125]);
 });
 
-/** The last ASCII target a source received (undefined when it never got one). */
-const lastAscii = (s: FakeSource): AsciiTarget | null | undefined => s.ascii[s.ascii.length - 1];
+/** The last effects target a source received (undefined when it never got one). */
+const lastEffects = (s: FakeSource): EffectsTarget | null | undefined => s.effects[s.effects.length - 1];
+const asciiJson = (cellPx = 10, glow = 50, darkCharacters = true): string =>
+    serializeEffects({...EFFECTS_DEFAULTS, style: 'ascii', ascii: {cellPx, glow, darkCharacters}});
+const effectsOf = (cellPx: number, glow: number, darkCharacters: boolean): EffectsSettings =>
+    ({...EFFECTS_DEFAULTS, style: 'ascii', ascii: {cellPx, glow, darkCharacters}});
 
-test('setAscii reaches every output with its own monitor size', () => {
+test('setEffects reaches every output with its own monitor size', () => {
     const f = fakes(); const r = new Renderer(f.deps);
     r.setOutputs(out([0, 1], 'file:///v.webm'));
     f.windows[0].size(1920, 1080); f.windows[1].size(1280, 1024);
-    r.setAscii(true, 12, 40, false);
-    assertEqual(JSON.stringify(lastAscii(f.sources[0])),
-        JSON.stringify({settings: {cellPx: 12, glow: 40, darkCharacters: false}, monitorW: 1920, monitorH: 1080, fit: 'fill'}));
-    assertEqual(JSON.stringify(lastAscii(f.sources[1])),
-        JSON.stringify({settings: {cellPx: 12, glow: 40, darkCharacters: false}, monitorW: 1280, monitorH: 1024, fit: 'fill'}));
+    r.setEffects(asciiJson(12, 40, false));
+    assertEqual(lastEffects(f.sources[0]),
+        {settings: effectsOf(12, 40, false), monitorW: 1920, monitorH: 1080, fit: 'fill'});
+    assertEqual(lastEffects(f.sources[1]),
+        {settings: effectsOf(12, 40, false), monitorW: 1280, monitorH: 1024, fit: 'fill'});
 });
 
-test('no ASCII target before the monitor size is known', () => {
+test('no effects target before the monitor size is known', () => {
     const f = fakes(); const r = new Renderer(f.deps);
-    r.setAscii(true, 10, 50, true);
+    r.setEffects(asciiJson());
     r.setOutputs(out([0], 'file:///v.webm'));
-    assert(f.sources[0].ascii.every(t => t === null), JSON.stringify(f.sources[0].ascii));
+    assert(f.sources[0].effects.every(t => t === null), JSON.stringify(f.sources[0].effects));
     f.windows[0].size(2560, 1440);
-    assertEqual(lastAscii(f.sources[0])?.monitorW, 2560);
-    assertEqual(lastAscii(f.sources[0])?.monitorH, 1440);
+    assertEqual(lastEffects(f.sources[0])?.monitorW, 2560);
+    assertEqual(lastEffects(f.sources[0])?.monitorH, 1440);
 });
 
-test('setFitMode resends the ASCII target', () => {
+test('setFitMode resends the effects target', () => {
     const f = fakes(); const r = new Renderer(f.deps);
     r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
-    r.setAscii(true, 10, 50, true);
+    r.setEffects(asciiJson());
     r.setFitMode('fit');
-    assertEqual(lastAscii(f.sources[0])?.fit, 'fit');
+    assertEqual(lastEffects(f.sources[0])?.fit, 'fit');
 });
 
-test('disabling ASCII sends null', () => {
+test('turning effects off sends null', () => {
     const f = fakes(); const r = new Renderer(f.deps);
     r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
-    r.setAscii(true, 10, 50, true);
-    r.setAscii(false, 10, 50, true);
-    assertEqual(lastAscii(f.sources[0]), null);
+    r.setEffects(asciiJson());
+    r.setEffects(serializeEffects(EFFECTS_DEFAULTS));
+    assertEqual(lastEffects(f.sources[0]), null);
 });
 
-test('an output created after setAscii starts in ASCII once its monitor size arrives', () => {
+test('an output created after setEffects starts with effects once its monitor size arrives', () => {
     const f = fakes(); const r = new Renderer(f.deps);
-    r.setAscii(true, 10, 50, true);
+    r.setEffects(asciiJson());
     r.setOutputs(out([0], 'file:///v.webm'));
     f.windows[0].size(1920, 1080);
-    assertEqual(lastAscii(f.sources[0])?.settings.cellPx, 10);
+    assertEqual(lastEffects(f.sources[0])?.settings.ascii.cellPx, 10);
 });
 
-test('ASCII effect failure keeps the output', () => {
+test('effect failure keeps the output', () => {
     const f = fakes(); const r = new Renderer(f.deps);
     r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
-    r.setAscii(true, 10, 50, true);
+    r.setEffects(asciiJson());
     f.sources[0].effectFailed('no glshader');
-    assertEqual(JSON.stringify(f.effectFailed), JSON.stringify([[0, 'no glshader']]));
+    assertEqual(f.effectFailed, [[0, 'no glshader']]);
     assertEqual(f.outputFailed.length, 0);
     assert(!f.windows[0].destroyed, 'window kept');
-    assert(f.logs.some(l => l.startsWith('ascii effect failed monitor=0')), f.logs.join('\n'));
+    assert(f.logs.some(l => l.startsWith('effects failed monitor=0')), f.logs.join('\n'));
 });
 
-test('setAscii normalizes and logs', () => {
+test('setEffects normalizes and logs', () => {
     const f = fakes(); const r = new Renderer(f.deps);
     r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
-    r.setAscii(true, 100, 999, false);
-    assertEqual(JSON.stringify(lastAscii(f.sources[0])?.settings), JSON.stringify({cellPx: 32, glow: 100, darkCharacters: false}));
-    assert(f.logs.includes('SetAscii enabled=true cell=32 glow=100 dark=false'), f.logs.join('\n'));
+    r.setEffects(asciiJson(100, 999, false));
+    assertEqual(lastEffects(f.sources[0])?.settings.ascii, {cellPx: 32, glow: 100, darkCharacters: false});
+    assert(f.logs.includes('SetEffects ascii 32 100 0'), f.logs.join('\n'));
+    r.setEffects(serializeEffects(EFFECTS_DEFAULTS));
+    assert(f.logs.includes('SetEffects none'), f.logs.join('\n'));
 });
 
-test('setOffload still reaches the windows with ASCII on', () => {
+test('invalid JSON turns effects off', () => {
     const f = fakes(); const r = new Renderer(f.deps);
     r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
-    r.setAscii(true, 10, 50, true);
+    r.setEffects(asciiJson());
+    r.setEffects('{not json');
+    assertEqual(lastEffects(f.sources[0]), null);
+    assert(f.logs.some(l => l.startsWith('SetEffects invalid')), f.logs.join('\n'));
+});
+
+test('setOffload still reaches the windows with effects on', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
+    r.setEffects(asciiJson());
     r.setOffload(false);
     assertEqual(f.windows[0].offload, false);
 });

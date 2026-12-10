@@ -1,5 +1,6 @@
 import GLib from 'gi://GLib';
-import {ASCII_DEFAULTS, type AsciiSettings} from '../common/ascii.js';
+import type {AsciiSettings} from '../common/ascii.js';
+import {EFFECTS_DEFAULTS, type EffectsSettings} from '../common/effects.js';
 import type {FitMode} from '../common/fit-mode.js';
 import type {Logger} from '../common/log.js';
 import {UNKNOWN_STATUS, type RendererStatus} from '../common/renderer-status.js';
@@ -27,8 +28,7 @@ export class RendererHost {
     private readonly onStatus: (status: RendererStatus) => void;
     private fitMode: FitMode = 'fill';
     private offload = true;
-    private asciiEnabled = false;
-    private ascii: AsciiSettings = ASCII_DEFAULTS;
+    private effects: EffectsSettings = EFFECTS_DEFAULTS;
     private soundMonitor = -1;
     private soundVolume = 0;
     private muted = false;
@@ -145,16 +145,20 @@ export class RendererHost {
         this.server?.setOffload(enabled);
     }
 
-    /** ASCII mode and its settings; remembered across restarts. A new setting clears the last effect error. */
-    setAscii(enabled: boolean, settings: AsciiSettings): void {
-        this.asciiEnabled = enabled;
-        this.ascii = settings;
+    /** The video effects; remembered across restarts. A new setting clears the last effect error. */
+    setEffects(s: EffectsSettings): void {
+        this.effects = s;
         this.setStatus({...this.status, effectError: ''});
-        this.sendAscii(this.server);
+        this.sendEffects(this.server);
     }
 
-    private sendAscii(server: ControlServer | null): void {
-        server?.setAscii(this.asciiEnabled, this.ascii.cellPx, this.ascii.glow, this.ascii.darkCharacters);
+    /** Temporary bridge for the extension until it reads the effect settings (ASCII only). */
+    setAscii(enabled: boolean, settings: AsciiSettings): void {
+        this.setEffects({...EFFECTS_DEFAULTS, style: enabled ? 'ascii' : 'none', ascii: settings});
+    }
+
+    private sendEffects(server: ControlServer | null): void {
+        server?.setEffects(this.effects);
     }
 
     /** Which monitor plays the sound (-1 = none) and at what volume (0..1); remembered across restarts. */
@@ -220,7 +224,7 @@ export class RendererHost {
         }
         server.setFitMode(this.fitMode);
         server.setOffload(this.offload);
-        this.sendAscii(server);
+        this.sendEffects(server);
         server.setSound(this.soundMonitor, this.soundVolume);
         server.setMuted(this.muted);
         this.loadOn(server);
@@ -271,7 +275,7 @@ export class RendererHost {
             onEffectFailed: (monitor, message) => this.guard('onEffectFailed', () => {
                 if (this.server !== server)
                     return;
-                this.log.warn(`efeito ASCII do monitor ${monitor} falhou: ${message}`);
+                this.log.warn(`efeito do monitor ${monitor} falhou: ${message}`);
                 this.setStatus({...this.status, effectError: message});
             }),
             onOutputFailed: (monitor, message) => this.guard('onOutputFailed', () => {
