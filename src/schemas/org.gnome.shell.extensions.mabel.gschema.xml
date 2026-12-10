@@ -20,6 +20,38 @@
     <value nick="continue" value="0"/>
     <value nick="restart" value="1"/>
   </enum>
+  <enum id="org.gnome.shell.extensions.mabel.EffectStyle">
+    <value nick="none" value="0"/>
+    <value nick="ascii" value="1"/>
+    <value nick="pixel" value="2"/>
+    <value nick="halftone" value="3"/>
+    <value nick="crt" value="4"/>
+    <value nick="rain" value="5"/>
+    <value nick="led" value="6"/>
+    <value nick="oil" value="7"/>
+    <value nick="sketch" value="8"/>
+    <value nick="poster" value="9"/>
+    <value nick="glitch" value="10"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.mabel.PixelPalette">
+    <value nick="pico8" value="0"/>
+    <value nick="gameboy" value="1"/>
+    <value nick="video" value="2"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.mabel.HalftoneInk">
+    <value nick="mono" value="0"/>
+    <value nick="cmyk" value="1"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.mabel.RainColor">
+    <value nick="green" value="0"/>
+    <value nick="amber" value="1"/>
+    <value nick="accent" value="2"/>
+    <value nick="video" value="3"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.mabel.SketchPaper">
+    <value nick="light" value="0"/>
+    <value nick="dark" value="1"/>
+  </enum>
   <schema id="org.gnome.shell.extensions.mabel" path="/org/gnome/shell/extensions/mabel/">
     <key name="video-uri" type="s">
       <default>''</default>
@@ -57,9 +89,138 @@
       <default>true</default>
       <summary>Pause the video when the computer runs on battery</summary>
     </key>
+    <key name="effect-style" enum="org.gnome.shell.extensions.mabel.EffectStyle">
+      <default>'none'</default>
+      <summary>Video style: none, ASCII, pixel art, halftone, CRT, letter rain, LED panel, oil, sketch, poster or glitch</summary>
+    </key>
+    <key name="pixel-block-size" type="i">
+      <range min="2" max="32"/>
+      <default>6</default>
+      <summary>Pixel art: block size in screen pixels</summary>
+    </key>
+    <key name="pixel-palette" enum="org.gnome.shell.extensions.mabel.PixelPalette">
+      <default>'pico8'</default>
+      <summary>Pixel art: palette</summary>
+    </key>
+    <key name="pixel-dither" type="b">
+      <default>true</default>
+      <summary>Pixel art: dithering</summary>
+    </key>
+    <key name="halftone-ink" enum="org.gnome.shell.extensions.mabel.HalftoneInk">
+      <default>'cmyk'</default>
+      <summary>Halftone: ink</summary>
+    </key>
+    <key name="halftone-dot-size" type="i">
+      <range min="4" max="24"/>
+      <default>9</default>
+      <summary>Halftone: dot size in screen pixels</summary>
+    </key>
+    <key name="crt-curvature" type="i">
+      <range min="0" max="100"/>
+      <default>50</default>
+      <summary>CRT: screen curvature</summary>
+    </key>
+    <key name="crt-scanlines" type="i">
+      <range min="0" max="100"/>
+      <default>60</default>
+      <summary>CRT: scanline strength</summary>
+    </key>
+    <key name="rain-speed" type="i">
+      <range min="0" max="100"/>
+      <default>50</default>
+      <summary>Letter rain: speed</summary>
+    </key>
+    <key name="rain-color" enum="org.gnome.shell.extensions.mabel.RainColor">
+      <default>'green'</default>
+      <summary>Letter rain: colour</summary>
+    </key>
+    <key name="rain-cell-size" type="i">
+      <range min="10" max="32"/>
+      <default>20</default>
+      <summary>Letter rain: letter height in screen pixels</summary>
+    </key>
+    <key name="led-size" type="i">
+      <range min="6" max="32"/>
+      <default>12</default>
+      <summary>LED panel: LED size in screen pixels</summary>
+    </key>
+    <key name="oil-brush" type="i">
+      <range min="2" max="12"/>
+      <default>7</default>
+      <summary>Oil painting: brush size in screen pixels</summary>
+    </key>
+    <key name="sketch-hatching" type="i">
+      <range min="0" max="100"/>
+      <default>45</default>
+      <summary>Pencil sketch: hatching strength</summary>
+    </key>
+    <key name="sketch-paper" enum="org.gnome.shell.extensions.mabel.SketchPaper">
+      <default>'light'</default>
+      <summary>Pencil sketch: paper</summary>
+    </key>
+    <key name="poster-levels" type="i">
+      <range min="2" max="8"/>
+      <default>4</default>
+      <summary>Poster: number of light bands</summary>
+    </key>
+    <key name="poster-outline" type="b">
+      <default>true</default>
+      <summary>Poster: draw outlines</summary>
+    </key>
+    <key name="glitch-frequency" type="i">
+      <range min="0" max="100"/>
+      <default>30</default>
+      <summary>Glitch: how often the tears happen</summary>
+    </key>
+    <key name="glitch-intensity" type="i">
+      <range min="0" max="100"/>
+      <default>50</default>
+      <summary>Glitch: strength</summary>
+    </key>
+    <key name="effect-blur" type="b">
+      <default>false</default>
+      <summary>Blur the video</summary>
+    </key>
+    <key name="blur-radius" type="i">
+      <range min="2" max="64"/>
+      <default>30</default>
+      <summary>Blur radius in screen pixels</summary>
+    </key>
+    <key name="effect-dim" type="b">
+      <default>false</default>
+      <summary>Darken and desaturate the video</summary>
+    </key>
+    <key name="dim-darken" type="i">
+      <range min="0" max="90"/>
+      <default>45</default>
+      <summary>How much the video is darkened (%)</summary>
+    </key>
+    <key name="dim-desaturate" type="i">
+      <range min="0" max="100"/>
+      <default>65</default>
+      <summary>How much colour is removed (%)</summary>
+    </key>
+    <key name="effect-accent" type="b">
+      <default>false</default>
+      <summary>Tint the video with the accent colour</summary>
+    </key>
+    <key name="accent-strength" type="i">
+      <range min="0" max="100"/>
+      <default>100</default>
+      <summary>Strength of the accent tint (%)</summary>
+    </key>
+    <key name="effect-vignette" type="b">
+      <default>false</default>
+      <summary>Darken the corners of the video</summary>
+    </key>
+    <key name="vignette-strength" type="i">
+      <range min="0" max="100"/>
+      <default>60</default>
+      <summary>Strength of the vignette (%)</summary>
+    </key>
     <key name="ascii-mode" type="b">
       <default>false</default>
-      <summary>Draw the video as text characters (ASCII mode)</summary>
+      <summary>Obsolete: replaced by effect-style; read once to migrate</summary>
     </key>
     <key name="ascii-cell-size" type="i">
       <range min="6" max="32"/>
