@@ -1,5 +1,5 @@
 import type Gio from 'gi://Gio';
-import {ACCENT_COLORS, normalizeEffects, type EffectsSettings} from './effects.js';
+import {ACCENT_COLORS, normalizeEffects, type EffectsSettings, type Rgb} from './effects.js';
 
 /** Every key that makes up EffectsSettings (a change in any of them means new effects). */
 export const EFFECT_KEYS: readonly string[] = [
@@ -8,13 +8,22 @@ export const EFFECT_KEYS: readonly string[] = [
     'crt-curvature', 'crt-scanlines', 'rain-speed', 'rain-color', 'rain-cell-size', 'led-size', 'oil-brush',
     'sketch-hatching', 'sketch-paper', 'poster-levels', 'poster-outline', 'glitch-frequency', 'glitch-intensity',
     'effect-blur', 'blur-radius', 'effect-dim', 'dim-darken', 'dim-desaturate', 'effect-accent', 'accent-strength',
-    'effect-vignette', 'vignette-strength',
+    'effect-vignette', 'vignette-strength', 'accent-custom', 'accent-custom-color',
 ];
 
 /** Keys that change the sizes of the GL chain (the slider drag is debounced before they are applied). */
 export const EFFECT_RESIZE_KEYS: readonly string[] = ['ascii-cell-size'];
 
-/** The effects the settings describe; `accentNick` is the GNOME accent-color (unknown → blue). */
+/** `#rrggbb` (either case) as 0..1 components; anything else is null. */
+export function parseHexColor(text: string): Rgb | null {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(text);
+    return m ? [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255] : null;
+}
+
+/**
+ * The effects the settings describe; `accentNick` is the GNOME accent-color (unknown → blue), used unless a valid
+ * custom accent colour is chosen.
+ */
 export function readEffects(settings: Gio.Settings, accentNick: string): EffectsSettings {
     const i = (key: string): number => settings.get_int(key);
     const b = (key: string): boolean => settings.get_boolean(key);
@@ -35,7 +44,8 @@ export function readEffects(settings: Gio.Settings, accentNick: string): Effects
         dim: {on: b('effect-dim'), darken: i('dim-darken'), desaturate: i('dim-desaturate')},
         accent: {on: b('effect-accent'), strength: i('accent-strength')},
         vignette: {on: b('effect-vignette'), strength: i('vignette-strength')},
-        accentRgb: ACCENT_COLORS[accentNick] ?? ACCENT_COLORS['blue'],
+        accentRgb: (b('accent-custom') ? parseHexColor(s('accent-custom-color')) : null)
+            ?? ACCENT_COLORS[accentNick] ?? ACCENT_COLORS['blue'],
     });
 }
 

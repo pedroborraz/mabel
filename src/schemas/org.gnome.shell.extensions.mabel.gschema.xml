@@ -209,6 +209,15 @@
       <default>100</default>
       <summary>Strength of the accent tint (%)</summary>
     </key>
+    <key name="accent-custom" type="b">
+      <default>false</default>
+      <summary>Use accent-custom-color instead of the desktop accent colour</summary>
+      <description>Applies to the accent tint and to the letter rain in the accent colour.</description>
+    </key>
+    <key name="accent-custom-color" type="s">
+      <default>'#3584e4'</default>
+      <summary>Custom accent colour, as #rrggbb</summary>
+    </key>
     <key name="effect-vignette" type="b">
       <default>false</default>
       <summary>Darken the corners of the video</summary>
