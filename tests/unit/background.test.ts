@@ -189,3 +189,26 @@ test('apply with spanned and restore resets the options when the user had none',
     keeper.restore();
     assertEqual([s.userValue('picture-uri'), s.userValue('picture-options')], [U, null]);
 });
+
+test('apply writes the frame in one transaction', () => {
+    const {s, keeper} = setup({'picture-uri': U, 'picture-options': 'centered'});
+    keeper.apply(F);
+    assertEqual(s.commits.length, 1);
+    assertEqual(s.commits[0]!.map(w => w.key), ['picture-uri', 'picture-uri-dark', 'picture-options']);
+});
+
+test('restore puts the user values back in one transaction', () => {
+    const {s, keeper} = setup({'picture-uri': U, 'picture-uri-dark': V, 'picture-options': 'centered'});
+    keeper.apply(F);
+    const before = s.commits.length;
+    keeper.restore();
+    assertEqual(s.commits.length, before + 1);
+    assertEqual(s.commits[before]!.map(w => w.key), ['picture-uri', 'picture-uri-dark', 'picture-options']);
+});
+
+test('restore without saved state resets in one transaction', () => {
+    const {s, keeper} = setup({'picture-uri': F, 'picture-uri-dark': F, 'picture-options': 'zoom'});
+    keeper.restore();
+    assertEqual(s.commits.length, 1);
+    assertEqual(s.commits[0]!.map(w => w.op), ['reset', 'reset', 'reset']);
+});

@@ -7,6 +7,9 @@ export interface WriteLogEntry {op: 'set' | 'reset'; key: BackgroundKey; value?:
 export class FakeBackgroundSettings implements BackgroundSettings {
     readonly values = new Map<BackgroundKey, string>();
     readonly writes: WriteLogEntry[] = [];
+    /** Keeper writes grouped by transaction; a write outside any transaction is a group of its own. */
+    readonly commits: WriteLogEntry[][] = [];
+    private pending: WriteLogEntry[] | null = null;
     private readonly callbacks = new Set<(key: BackgroundKey) => void>();
 
     constructor(initial: Partial<Record<BackgroundKey, string>> = {}) {
@@ -26,15 +29,30 @@ export class FakeBackgroundSettings implements BackgroundSettings {
     }
 
     set(key: BackgroundKey, value: string): void {
-        this.writes.push({op: 'set', key, value});
+        this.log({op: 'set', key, value});
         this.values.set(key, value);
         this.fire(key);
     }
 
     reset(key: BackgroundKey): void {
-        this.writes.push({op: 'reset', key});
+        this.log({op: 'reset', key});
         this.values.delete(key);
         this.fire(key);
+    }
+
+    transaction(fn: () => void): void {
+        if (this.pending !== null) {
+            fn();
+            return;
+        }
+        this.pending = [];
+        try {
+            fn();
+        } finally {
+            if (this.pending.length > 0)
+                this.commits.push(this.pending);
+            this.pending = null;
+        }
     }
 
     watch(cb: (key: BackgroundKey) => void): () => void {
@@ -52,6 +70,14 @@ export class FakeBackgroundSettings implements BackgroundSettings {
     userReset(key: BackgroundKey): void {
         this.values.delete(key);
         this.fire(key);
+    }
+
+    private log(entry: WriteLogEntry): void {
+        this.writes.push(entry);
+        if (this.pending !== null)
+            this.pending.push(entry);
+        else
+            this.commits.push([entry]);
     }
 
     private fire(key: BackgroundKey): void {

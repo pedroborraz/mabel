@@ -89,6 +89,12 @@ add a new one in the same commit that works around it.
   new crash scenario after a disable/enable, which resets the count.
 - On a real session, new extension code only loads after a new login (Wayland, cached ES modules); disabling and
   enabling does not reload it.
+- The Shell keeps graphics memory (GTT) for every wallpaper change to a new file, and each
+  `org.gnome.desktop.background` key stored on its own counts as a change: writing `picture-uri` and then
+  `picture-uri-dark` kept about 17–29 MB per still frame in the devkit, one transaction (`Gio.Settings.delay()` /
+  `apply()`) about 7 MB. In delay mode `changed` still fires synchronously inside set/reset, `apply()` emits nothing
+  and outside changes still arrive, but storing an equal value now emits `changed` (outside delay mode GSettings
+  skips it): compare before writing. There is no way back from `delay()`.
 
 ## GStreamer and the frame helper
 
