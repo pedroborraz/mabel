@@ -18,11 +18,14 @@ export class MonitorWindow {
     private readonly window: Gtk.ApplicationWindow;
     private readonly picture: Gtk.Picture;
     private readonly offload: Gtk.GraphicsOffload;
+    /** The video sink's paintable, shown whenever no held image is. */
+    private readonly livePaintable: Gdk.Paintable | null;
     private monitor: Gdk.Monitor | null = null;
     private monitorHandler = 0;
 
     constructor(app: Gtk.Application, monitorIndex: number, paintable: Gdk.Paintable | null, fit: FitMode,
         offload: boolean, private readonly onMonitorSize: (width: number, height: number) => void = () => {}) {
+        this.livePaintable = paintable;
         this.picture = new Gtk.Picture({
             paintable,
             content_fit: CONTENT_FIT[fit],
@@ -79,6 +82,14 @@ export class MonitorWindow {
     }
 
     /** Takes effect on the next frame: GTK then composites the video itself (or hands it over again). */
+    /**
+     * A still image in place of the video while its pipeline is rebuilt (the sink is empty meanwhile); null puts the
+     * sink's paintable back, so offload can engage again on its frames.
+     */
+    showHeld(image: Gdk.Paintable | null): void {
+        this.picture.set_paintable(image ?? this.livePaintable);
+    }
+
     setOffload(enabled: boolean): void {
         this.offload.set_enabled(offloadPolicy(enabled));
     }

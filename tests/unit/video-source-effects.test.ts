@@ -1,6 +1,8 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gst from 'gi://Gst?version=1.0';
+import type Gdk from 'gi://Gdk?version=4.0';
+import Gtk from 'gi://Gtk?version=4.0';
 import {test, assert, assertEqual, waitFor} from '../harness.js';
 import {glAvailable, makeGlClip} from '../fixtures/gl.js';
 import {EFFECTS_DEFAULTS, type EffectsSettings} from '../../src/common/effects.js';
@@ -8,6 +10,9 @@ import {EffectsBin} from '../../src/renderer/effects-bin.js';
 import {VideoSource} from '../../src/renderer/sources/video.js';
 import {MissingElementError, type EffectsTarget, type SourceEvents} from '../../src/renderer/sources/source.js';
 
+// The sink only draws into its paintable with a GDK display (none in the CI container). GTK must be up before the
+// first gtk4paintablesink of the process: one created earlier makes a later playbin abort in playsink (!element_bus).
+const hasDisplay = Gtk.init_check();
 const clipUri = Gio.File.new_for_path(makeGlClip('ascii-src.webm', 300, 64, 48, 'ball')).get_uri();
 const ASCII_SHADER_NAME = 'mabel-ascii';
 const withSettings = (settings: EffectsSettings, fit: 'stretch' | 'fill' = 'stretch'): EffectsTarget =>
@@ -40,14 +45,43 @@ const outSize = (s: VideoSource): string => {
     return st ? `${st.get_int('width')[1]}x${st.get_int('height')[1]}` : 'none';
 };
 
-interface Seen { prerolled: number; errors: string[]; effect: string[] }
+interface Seen { prerolled: number; errors: string[]; effect: string[]; held: (Gdk.Paintable | null)[] }
 function events(seen: Seen): SourceEvents {
     return {
         onError: c => seen.errors.push(c), onDecoder: () => {}, onAudioTrack: () => {}, onAudioLost: () => {},
         onPrerolled: () => seen.prerolled++, onEffectFailed: m => seen.effect.push(m),
+        onHeldFrame: img => seen.held.push(img),
     };
 }
-const fresh = (): Seen => ({prerolled: 0, errors: [], effect: []});
+const fresh = (): Seen => ({prerolled: 0, errors: [], effect: [], held: []});
+/** Counts READY -> PAUSED transitions of the pipeline itself: one per preparation of the clip. */
+function countPreparations(s: VideoSource): {count: number; stop(): void} {
+    const counter = {count: 0, stop: () => {}};
+    const bus = s.pipeline.get_bus()!;
+    const id = bus.connect('message::state-changed', (_b: Gst.Bus, msg: Gst.Message) => {
+        if (msg.src !== s.pipeline)
+            return;
+        const [oldState, newState] = msg.parse_state_changed();
+        if (oldState === Gst.State.READY && newState === Gst.State.PAUSED)
+            counter.count++;
+    });
+    counter.stop = () => bus.disconnect(id);
+    return counter;
+}
+/** A source with the real gtk4paintablesink, or null (with a SKIP line) where it cannot run. */
+function paintableSource(seen: Seen, name: string): VideoSource | null {
+    if (!glAvailable() || !Gst.ElementFactory.find('gtk4paintablesink'))
+        return null;
+    try {
+        if (!hasDisplay)
+            throw new Error('no display');
+        return new VideoSource(events(seen));
+    } catch (e) {
+        print(`# SKIP ${name}: ${e instanceof Error ? e.message : String(e)}`);
+        return null;
+    }
+}
+const widthOf = (p: Gdk.Paintable | null | undefined): number => p ? p.get_intrinsic_width() : 0;
 
 test('the first preroll applies the geometry once', async () => {
     if (!glAvailable())
@@ -350,5 +384,108 @@ test('nothing active uses the plain sink', async () => {
     assert(!(sinkOf(s) instanceof Gst.Bin), 'plain sink again');
     s.play();
     await waitFor(() => outSize(s) === '64x48' && positionMs(s) > 200, 5000);
+    s.dispose();
+});
+
+test('toggling a light adjustment with a style on does not reload', async () => {
+    if (!glAvailable())
+        return;
+    const seen = fresh();
+    const s = new VideoSource(events(seen), fakeSink);
+    s.setEffects(style('crt'));
+    s.load(clipUri);
+    s.play();
+    await waitFor(() => outSize(s) === '128x96' && stateOf(s) === Gst.State.PLAYING && positionMs(s) > 300, 5000);
+    const preps = countPreparations(s);
+    const on = {on: true, darken: 45, desaturate: 65};
+    for (const extra of [{dim: on}, {dim: on, vignette: {on: true, strength: 60}}, {}]) {
+        const at = positionMs(s);
+        s.setEffects(style('crt', extra));
+        await wait(300);
+        assert(positionMs(s) > at, `position ${positionMs(s)} did not advance from ${at}`);
+    }
+    preps.stop();
+    assertEqual([preps.count, seen.errors.length, seen.effect.length], [0, 0, 0]);
+    s.dispose();
+});
+
+test('plain to effects prepares the clip once', async () => {
+    if (!glAvailable())
+        return;
+    const seen = fresh();
+    const s = new VideoSource(events(seen), fakeSink);
+    s.load(clipUri);
+    s.play();
+    await waitFor(() => positionMs(s) > 400 && stateOf(s) === Gst.State.PLAYING, 5000);
+    const preps = countPreparations(s);
+    s.setEffects(style('crt'));
+    await waitFor(() => outSize(s) === '128x96' && stateOf(s) === Gst.State.PLAYING, 5000);
+    await wait(500);
+    preps.stop();
+    assertEqual(preps.count, 1);
+    s.dispose();
+});
+
+test('a paused structure switch ends on the frame at the saved position', async () => {
+    if (!glAvailable())
+        return;
+    const seen = fresh();
+    const s = new VideoSource(events(seen), fakeSink);
+    s.setEffects(style('crt'));
+    s.load(clipUri);
+    s.play();
+    await waitFor(() => positionMs(s) > 1000, 5000);
+    s.pause();
+    await waitFor(() => stateOf(s) === Gst.State.PAUSED, 3000);
+    const at = positionMs(s);
+    s.setEffects(style('pixel'));
+    await wait(300);
+    await waitFor(() => stateOf(s) === Gst.State.PAUSED && Math.abs(positionMs(s) - at) <= 300, 5000);
+    await wait(300);
+    assert(Math.abs(positionMs(s) - at) <= 300, `position ${positionMs(s)}, paused at ${at}`);
+    assertEqual(stateOf(s), Gst.State.PAUSED);
+    s.dispose();
+});
+
+test('a structure switch never shows an empty picture', async () => {
+    const seen = fresh();
+    const s = paintableSource(seen, 'a structure switch never shows an empty picture');
+    if (!s)
+        return;
+    const paintable = s.paintable!;
+    s.setEffects(style('crt'));
+    s.load(clipUri);
+    s.play();
+    await waitFor(() => widthOf(paintable) > 0 && stateOf(s) === Gst.State.PLAYING && positionMs(s) > 300, 5000);
+    await wait(300);
+    const visible = (): number => {
+        const held = seen.held.length > 0 ? seen.held[seen.held.length - 1] : null;
+        return held ? widthOf(held) : widthOf(paintable);
+    };
+    s.setEffects(style('pixel'));
+    for (let i = 0; i < 100; i++) {
+        assert(visible() > 0, `empty picture ${i * 10} ms after the switch (held events: ${seen.held.length})`);
+        await wait(10);
+    }
+    assert(seen.held.length >= 2 && seen.held[seen.held.length - 1] === null, `held events: ${seen.held.length}`);
+    s.dispose();
+});
+
+test('two quick switches release the hold', async () => {
+    const seen = fresh();
+    const s = paintableSource(seen, 'two quick switches release the hold');
+    if (!s)
+        return;
+    s.setEffects(style('crt'));
+    s.load(clipUri);
+    s.play();
+    await waitFor(() => widthOf(s.paintable) > 0 && stateOf(s) === Gst.State.PLAYING, 5000);
+    await wait(300);
+    s.setEffects(style('pixel'));
+    await wait(50);
+    s.setEffects(style('halftone'));
+    await waitFor(() => seen.held.length >= 2 && seen.held[seen.held.length - 1] === null
+        && stateOf(s) === Gst.State.PLAYING, 3000);
+    assertEqual([seen.errors.length, seen.effect.length], [0, 0]);
     s.dispose();
 });

@@ -29,6 +29,8 @@ export interface RendererWindow {
     destroy(): void;
     setFit(fit: FitMode): void;
     setOffload(enabled: boolean): void;
+    /** Shows `image` in place of the live video (a rebuild in progress); null: the live video again. */
+    showHeld(image: Gdk.Paintable | null): void;
 }
 
 interface Output {
@@ -285,6 +287,7 @@ export class Renderer implements RendererControl {
                     this.deps.log?.(`effects failed monitor=${monitor} ${message}`);
                     this.deps.emitEffectFailed(monitor, message);
                 },
+                onHeldFrame: image => this.outputs.get(monitor)?.window.showHeld(image),
                 // A paused monitor never ticks; this is the only way its position reaches the shell (lock resume).
                 onPrerolled: () => {
                     const output = this.outputs.get(monitor);

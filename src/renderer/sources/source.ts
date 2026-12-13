@@ -16,6 +16,11 @@ export interface SourceEvents {
     onAudioLost(message: string): void;
     /** The video effects failed (missing GL element, shader error); the source is already back to the plain video. */
     onEffectFailed(message: string): void;
+    /**
+     * While the pipeline is rebuilt for the effects: an image to show in place of the live video (the sink has no
+     * frame then), and null when the live video is back. Optional: sources without a paintable never hold.
+     */
+    onHeldFrame?(image: Gdk.Paintable | null): void;
 }
 
 export interface Source {

@@ -29,6 +29,7 @@ class FakeSource implements Source {
     audioLost(): void { this.events.onAudioLost('sink died'); }
     dispose(): void { this.calls.push('dispose'); }
     fail(code: string, message: string): void { this.events.onError(code, message); }
+    hold(image: string | null): void { this.events.onHeldFrame?.(image as never); }
 }
 
 /** Outputs for setOutputs: every monitor in `monitors` shows `uri` (startNs -1 = from the start). */
@@ -38,7 +39,8 @@ const out = (monitors: number[], uri: string, startNs = -1): Array<[number, stri
 function fakes(opts: {missingSink?: boolean; windowThrows?: boolean} = {}) {
     const sources: FakeSource[] = [];
     const windows: {monitor: number; fit: FitMode; offload: boolean; destroyed: boolean; destroy(): void;
-        setFit(f: FitMode): void; setOffload(e: boolean): void; size(w: number, h: number): void}[] = [];
+        setFit(f: FitMode): void; setOffload(e: boolean): void; size(w: number, h: number): void;
+        held: unknown[]; showHeld(img: unknown): void}[] = [];
     const effectFailed: [number, string][] = [];
     const decoders: [number, string, boolean][] = [];
     const outputFailed: [number, string][] = [];
@@ -61,7 +63,8 @@ function fakes(opts: {missingSink?: boolean; windowThrows?: boolean} = {}) {
                 throw new Error('no display');
             const w = {monitor, fit, offload, destroyed: false, destroy() { this.destroyed = true; },
                 setFit(f: FitMode) { this.fit = f; }, setOffload(e: boolean) { this.offload = e; },
-                size(width: number, height: number) { onMonitorSize(width, height); }};
+                size(width: number, height: number) { onMonitorSize(width, height); },
+                held: [] as unknown[], showHeld(img: unknown) { this.held.push(img); }};
             windows.push(w);
             return w;
         },
@@ -96,6 +99,13 @@ test('a source error closes that window and reports OutputFailed for its monitor
     r.setOutputs(out([0], 'file:///v.webm'));
     f.sources[0].fail('gst-error', 'not found');
     assertEqual([f.windows[0].destroyed, f.outputFailed, f.failed], [true, [[0, 'not found']], []]);
+});
+test('held frames reach the window of their own monitor', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOutputs(out([0, 1], 'file:///v.webm'));
+    f.sources[1].hold('frame-1');
+    f.sources[1].hold(null);
+    assertEqual([f.windows[0].held, f.windows[1].held], [[], ['frame-1', null]]);
 });
 test('setOutputs gives each monitor its own uri', () => {
     const f = fakes(); const r = new Renderer(f.deps);

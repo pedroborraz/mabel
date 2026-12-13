@@ -182,6 +182,13 @@ glupload ! glcolorconvert ! (glcolorscale ! caps) x 4 ! glcolorscale ! caps(cell
 - The frames are GL textures, not DMA-BUFs, so graphics offload cannot engage: the "Save CPU" row is dimmed while
   ASCII mode is on, and the subtitle of the ASCII row warns that it uses more GPU.
 - If the chain fails (missing GL element, shader error), the source swaps the plain sink back and sends `EffectFailed`.
+- Rebuilding the chain (another style, blur on or off, a new size) takes the pipeline through READY, and
+  `gtk4paintablesink` drops its frame there. The source keeps the last frame on screen meanwhile
+  (`src/renderer/frame-hold.ts`): the window shows that image until the first frame after the rebuilt pipeline is back
+  at its position, with a 2 s safety limit. Going from the plain video to a chain reads the video size from the plain
+  sink, so the clip is prepared once.
+- The light adjustments (dim, accent tint, vignette) are one `adjust` pass that stays at the end of every chain,
+  neutral when off, so switching them only changes uniforms.
 - The still frame goes through the same chain in the frame helper (`--ascii cellPx,glow,0|1`, GL without a display:
   `GST_GL_WINDOW=surfaceless`). If GL fails, the helper writes the plain frame under its plain cache name.
 

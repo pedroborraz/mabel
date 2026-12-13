@@ -132,6 +132,8 @@ add a new one in the same commit that works around it.
   caps, then prepare again (`VideoSource.applyGeometry`). Opening the caps again for a new clip is also READY-only.
 - **Sizes fixed for one clip squash the next.** `glcolorscale` happily scales any input into fixed caps, so a chain
   sized for a 16:9 video stretches a 2:1 one with no error. `load()` reopens the sizes to learn the new video.
+- **`gtk4paintablesink` empties its paintable on PAUSED → READY** (intrinsic size 0x0): any rebuild through READY or
+  NULL shows black until the next preroll. Take `get_current_image()` before going down and show it meanwhile.
 - **READY clears the current caps.** A second size change that arrives before the restarted pipeline prerolls finds no
   caps on the chain's pad; keep the video size seen earlier (`ascii.videoSize`) instead of reading the caps again.
 - **GLSL 100 (what `glshader` compiles):** no initialized constant arrays (pack data into floats returned by an
@@ -148,6 +150,9 @@ add a new one in the same commit that works around it.
 
 ## Tests
 
+- **Tests with the real `gtk4paintablesink`:** without `Gtk.init` its paintable gets no frames, and a sink created before
+  `Gtk.init` in the same process makes a later `playbin` abort in `gstplaysink.c` (`!element_bus`). Initialize GTK when
+  the test file loads (`Gtk.init_check()`, false in the CI container: those tests skip).
 - `waitFor` in the test harness spins the main context synchronously; Promise jobs only run after it returns. For
   tests that depend on a Promise (process exit, restart), use a loop that awaits a `GLib.timeout_add`
   (`pollUntil` in `tests/unit/renderer-host.test.ts`).

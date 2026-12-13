@@ -1,9 +1,11 @@
+import GLib from 'gi://GLib';
 import Gst from 'gi://Gst?version=1.0';
 import type Gdk from 'gi://Gdk?version=4.0';
 import {isHardwareKlass, isVideoDecoderKlass} from '../../common/decoder.js';
 import {effectsActive, effectsChain, type ChainPlan} from '../../common/effects.js';
 import {makeLogger} from '../../common/log.js';
 import {EffectsBin} from '../effects-bin.js';
+import {FrameHold} from '../frame-hold.js';
 import {MissingElementError, type EffectsTarget, type Source, type SourceEvents} from './source.js';
 
 Gst.init(null as unknown as string[]); // typings reject null, GJS requires it
@@ -15,6 +17,8 @@ const log = makeLogger('[mabel-renderer]');
 // GST_PLAY_FLAG_AUDIO (0x2) is added live while the sound is on.
 const PLAYBIN_FLAGS = 0x1 | 0x40 | 0x10;
 const FLAG_AUDIO = 0x2;
+
+interface Emitter { connect(signal: string, cb: () => void): number; disconnect(id: number): void }
 
 /**
  * Looping video source: playbin -> video sink (gtk4paintablesink by default).
@@ -58,6 +62,9 @@ export class VideoSource implements Source {
     private timeOffsetS = 0;
     /** The target whose effects failed; not retried until the settings or monitor change. */
     private failedTarget: string | null = null;
+    /** Keeps the last frame on screen while the pipeline is rebuilt for the effects (null without a paintable). */
+    private readonly hold: FrameHold<Gdk.Paintable> | null = null;
+    private paintableHandler = 0;
 
     constructor(
         private readonly events: SourceEvents,
@@ -83,6 +90,33 @@ export class VideoSource implements Source {
         this.paintable = 'paintable' in sink
             ? (sink as Gst.Element & {paintable: Gdk.Paintable}).paintable
             : null;
+
+        const paintable = this.paintable;
+        if (paintable) {
+            this.hold = new FrameHold<Gdk.Paintable>({
+                image: () => paintable.get_intrinsic_width() > 0 ? paintable.get_current_image() : null,
+                show: image => this.events.onHeldFrame?.(image),
+                after: (ms, fn) => {
+                    let id: number | null = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+                        id = null;
+                        fn();
+                        return GLib.SOURCE_REMOVE;
+                    });
+                    return () => {
+                        if (id !== null)
+                            GLib.source_remove(id);
+                        id = null;
+                    };
+                },
+                log: message => log.info(message),
+            });
+            // The sink updates its paintable from the main loop; an empty one (0x0) is the cleared state, not a frame.
+            // The typings miss the interface's own signals.
+            this.paintableHandler = (paintable as unknown as Emitter).connect('invalidate-contents', () => {
+                if (paintable.get_intrinsic_width() > 0)
+                    this.hold?.frameArrived();
+            });
+        }
 
         this.bus = playbin.get_bus()!;
         this.bus.add_signal_watch();
@@ -170,7 +204,7 @@ export class VideoSource implements Source {
         if (this.failedTarget === JSON.stringify(target))
             return;
         this.failedTarget = null;
-        const videoSize = this.fx?.videoSize ?? null;
+        const videoSize = this.fx ? this.fx.videoSize : this.plainVideoSize();
         const plan = this.planFor(target, videoSize);
         if (!this.fx || plan.structure !== this.fx.chain.structure) {
             this.buildChain(target, plan, videoSize);
@@ -182,6 +216,7 @@ export class VideoSource implements Source {
             return;
         }
         const at = this.currentPosition(); // before READY: the position query fails afterwards
+        this.hold?.begin();
         // READY first: a playing pipeline keeps pushing buffers, and one through the new caps would fail to negotiate
         // (glupload refuses a live size change), posting an error that lands after the restart.
         this.pipeline.set_state(Gst.State.READY);
@@ -193,9 +228,21 @@ export class VideoSource implements Source {
         return effectsChain(target.settings, videoSize, target, {timeOffsetS: this.timeOffsetS});
     }
 
+    /**
+     * The size of the video the plain sink is showing (null before the first preroll): with it a first chain is built
+     * at its final sizes and the clip is prepared once, not once open and once sized.
+     */
+    private plainVideoSize(): [number, number] | null {
+        const caps = this.plainSink.get_static_pad('sink')?.get_current_caps()?.get_structure(0);
+        const [okW, w] = caps?.get_int('width') ?? [false, 0];
+        const [okH, h] = caps?.get_int('height') ?? [false, 0];
+        return okW && okH && w > 0 && h > 0 ? [w, h] : null;
+    }
+
     /** A new chain around the real sink (first effects, or another structure); falls back to the plain sink on failure. */
     private buildChain(target: EffectsTarget, plan: ChainPlan, videoSize: [number, number] | null): void {
         const at = this.currentPosition(); // before NULL: the position query fails afterwards
+        this.hold?.begin(); // the sink drops its frame on the way down
         const old = this.fx?.chain;
         this.fx = null;
         // The chain is built around the real sink, so the sink must leave the playbin (NULL, then unset) and the old chain.
@@ -221,6 +268,7 @@ export class VideoSource implements Source {
         const chain = this.fx!.chain;
         this.fx = null;
         const at = this.currentPosition();
+        this.hold?.begin();
         this.detachSink();
         chain.releaseSink();
         this.pipeline.set_property('video-sink', this.plainSink);
@@ -263,6 +311,7 @@ export class VideoSource implements Source {
             this.fx.chain.apply(plan);
             return false;
         }
+        this.hold?.begin();
         this.pipeline.set_state(Gst.State.READY);
         this.fx.chain.apply(plan);
         const [w, h] = this.fx.videoSize;
@@ -417,6 +466,10 @@ export class VideoSource implements Source {
             this.bus.disconnect(id);
         this.handlerIds.length = 0;
         this.bus.remove_signal_watch();
+        if (this.paintableHandler)
+            (this.paintable as unknown as Emitter).disconnect(this.paintableHandler);
+        this.paintableHandler = 0;
+        this.hold?.dispose();
         this.pipeline.set_state(Gst.State.NULL);
     }
 
@@ -430,7 +483,7 @@ export class VideoSource implements Source {
             this.seeking = false;
             if (this.pendingPrerolled) {
                 this.pendingPrerolled = false;
-                this.events.onPrerolled();
+                this.prerolledNow();
             }
             if (this.resyncAfterSeek) {
                 this.resyncAfterSeek = false;
@@ -458,15 +511,21 @@ export class VideoSource implements Source {
             return;
         }
         if (this.wantPlaying) {
-            this.events.onPrerolled();
+            this.prerolledNow();
             return;
         }
         const [ok, duration] = this.pipeline.query_duration(Gst.Format.TIME);
         if (!ok || duration <= 0) {
-            this.events.onPrerolled();
+            this.prerolledNow();
             return;
         }
         this.seekAfterPreroll(Math.floor(duration / 2));
+    }
+
+    /** The position after a (re)preparation is final: the held frame, if any, may give way to the live video. */
+    private prerolledNow(): void {
+        this.hold?.ready();
+        this.events.onPrerolled();
     }
 
     /** Seeks to `ns`; onPrerolled fires when it completes (at once when the seek could not start). */
@@ -475,7 +534,7 @@ export class VideoSource implements Source {
         if (this.seeking)
             this.pendingPrerolled = true;
         else
-            this.events.onPrerolled();
+            this.prerolledNow();
     }
 
     /** Reports the first video decoder in the pipeline. Runs on the bus handler (main thread). */
