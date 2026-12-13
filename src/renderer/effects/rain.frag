@@ -147,8 +147,9 @@ void main() {
     float l = luma(src);
     vec3 ink = fromvideo > 0.5 ? src / max(max(src.r, max(src.g, src.b)), 0.05) : vec3(colr, colg, colb);
     float b = on * (0.3 + 0.7 * trail) * smoothstep(0.2, 0.85, l) * 1.4;
-    vec3 col = ink * b;
+    // The video stays visible underneath; the letters add light on top of it.
+    vec3 col = texture2D(tex, v_texcoord).rgb * 0.5 + ink * b;
     if (dist >= 0.0 && dist < 1.0)
-        col = mix(ink, vec3(1.0), 0.8) * on * (0.4 + l);
-    gl_FragColor = vec4(col, 1.0);
+        col = mix(col, mix(ink, vec3(1.0), 0.8), on * min(0.4 + l, 1.0));
+    gl_FragColor = vec4(min(col, vec3(1.0)), 1.0);
 }
