@@ -396,7 +396,8 @@ export default class MabelPreferences extends ExtensionPreferences {
         bindToggleGroup(settings, 'fit-mode', fitGroup, FIT_MODES, s => s, handlers);
         showFitHelp();
 
-        page.add(this.effectsGroup(settings, handlers, narrow));
+        for (const g of this.effectsGroups(settings, handlers, narrow))
+            page.add(g);
 
         const sound = new Adw.PreferencesGroup({title: _('Sound')});
         page.add(sound);
@@ -493,11 +494,15 @@ export default class MabelPreferences extends ExtensionPreferences {
     }
 
     /**
-     * "Effects": one style at a time (only the controls of the chosen style show) and four adjustments that stack on
-     * top of it, each with its own switch. The Style row shows why an effect could not start, if it could not.
+     * "Effects" (one style at a time; only the controls of the chosen style show) and "Background adjustments"
+     * (four that stack on top of it, each with its own switch).
+     * The Style row shows why an effect could not start, if it could not.
      */
-    private effectsGroup(settings: Settings, handlers: number[], narrow: Narrow): Adw.PreferencesGroup {
+    private effectsGroups(settings: Settings, handlers: number[], narrow: Narrow): Adw.PreferencesGroup[] {
         const group = new Adw.PreferencesGroup({title: _('Effects')});
+        const adjustments = new Adw.PreferencesGroup({
+            title: _('Background adjustments'), description: _('They stack on top of any style, in this order'),
+        });
         const slider = (key: string, title: string, lo: number, hi: number, left: string, right: string):
             Adw.PreferencesRow => adaptiveRow(title, endLabeledSlider(settings, key, lo, hi, left, right), narrow).row;
         const toggle = (key: string, title: string, subtitle = ''): Adw.SwitchRow => {
@@ -588,7 +593,7 @@ export default class MabelPreferences extends ExtensionPreferences {
         // Adjustments: stack on the style, each with its own switch.
         const adjustment = (switchKey: string, title: string, subtitle: string, controls: Gtk.Widget[]): void => {
             const row = new Adw.ExpanderRow({title, subtitle, show_enable_switch: true});
-            group.add(row);
+            adjustments.add(row);
             settings.bind(switchKey, row, 'enable-expansion', Gio.SettingsBindFlags.DEFAULT);
             for (const c of controls)
                 row.add_row(c);
@@ -603,7 +608,7 @@ export default class MabelPreferences extends ExtensionPreferences {
             [slider('accent-strength', _('Strength'), 0, 100, _('Subtle'), _('Full'))]);
         adjustment('effect-vignette', _('Vignette'), _('Darker corners'),
             [slider('vignette-strength', _('Strength'), 0, 100, _('Subtle'), _('Strong'))]);
-        return group;
+        return [group, adjustments];
     }
 
     /**

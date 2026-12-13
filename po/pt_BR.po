@@ -230,6 +230,12 @@ msgstr "Sem efeito com os efeitos de vídeo ligados"
 msgid "Effects"
 msgstr "Efeitos"
 
+msgid "Background adjustments"
+msgstr "Ajustes do fundo"
+
+msgid "They stack on top of any style, in this order"
+msgstr "Eles se somam a qualquer estilo, nesta ordem"
+
 msgid "None"
 msgstr "Nenhum"
 

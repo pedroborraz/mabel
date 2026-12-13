@@ -229,6 +229,12 @@ msgstr ""
 msgid "Effects"
 msgstr ""
 
+msgid "Background adjustments"
+msgstr ""
+
+msgid "They stack on top of any style, in this order"
+msgstr ""
+
 msgid "None"
 msgstr ""
 
