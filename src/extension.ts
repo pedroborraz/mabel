@@ -43,6 +43,12 @@ let manualPauseKept = false;
 
 const nowMs = (): number => GLib.get_real_time() / 1000;
 
+/**
+ * The still frame waits for the effect settings to rest this long: each one becomes a new wallpaper file, and the
+ * compositor keeps graphics memory for every wallpaper image it has loaded, so a burst of changes should make one.
+ */
+const EFFECT_FRAME_DEBOUNCE_MS = 3000;
+
 export default class MabelExtension extends Extension {
     private compat: ShellCompat | null = null;
     private host: RendererHost | null = null;
@@ -206,7 +212,7 @@ export default class MabelExtension extends Extension {
                 if (uri !== '')
                     showFrame(uri);
             };
-            this.effectDebouncers = [new Debouncer(glibScheduler, 300), new Debouncer(glibScheduler, 500)];
+            this.effectDebouncers = [new Debouncer(glibScheduler, 300), new Debouncer(glibScheduler, EFFECT_FRAME_DEBOUNCE_MS)];
             const [resizeDebounce, frameDebounce] = this.effectDebouncers;
             for (const key of EFFECT_KEYS) {
                 this.settingsHandlers.push(settings.connect(`changed::${key}`, () => frameDebounce.call(effectsFrame)));
