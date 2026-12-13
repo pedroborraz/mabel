@@ -14,10 +14,10 @@ export const EFFECT_KEYS: readonly string[] = [
 /** Keys that change the sizes of the GL chain (the slider drag is debounced before they are applied). */
 export const EFFECT_RESIZE_KEYS: readonly string[] = ['ascii-cell-size'];
 
-/** `#rrggbb` (either case) as 0..1 components; anything else is null. */
-export function parseHexColor(text: string): Rgb | null {
-    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(text);
-    return m ? [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255] : null;
+/** The custom accent colour, or null when any component is outside 0..1 (e.g. edited by hand). */
+function customAccent(settings: Gio.Settings): Rgb | null {
+    const rgb = settings.get_value('accent-custom-color').deepUnpack() as [number, number, number];
+    return rgb.every(c => Number.isFinite(c) && c >= 0 && c <= 1) ? [rgb[0], rgb[1], rgb[2]] : null;
 }
 
 /**
@@ -44,7 +44,7 @@ export function readEffects(settings: Gio.Settings, accentNick: string): Effects
         dim: {on: b('effect-dim'), darken: i('dim-darken'), desaturate: i('dim-desaturate')},
         accent: {on: b('effect-accent'), strength: i('accent-strength')},
         vignette: {on: b('effect-vignette'), strength: i('vignette-strength')},
-        accentRgb: (b('accent-custom') ? parseHexColor(s('accent-custom-color')) : null)
+        accentRgb: (b('accent-custom') ? customAccent(settings) : null)
             ?? ACCENT_COLORS[accentNick] ?? ACCENT_COLORS['blue'],
     });
 }

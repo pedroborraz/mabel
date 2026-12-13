@@ -202,8 +202,9 @@ function accentColorRow(settings: Settings, handlers: number[], narrow: Narrow):
         button.set_sensitive(custom);
     };
     const colorFromSettings = (): void => {
-        const rgba = new Gdk.RGBA();
-        if (rgba.parse(settings.get_string('accent-custom-color')) && !rgba.equal(button.rgba))
+        const [red, green, blue] = settings.get_value('accent-custom-color').deepUnpack() as number[];
+        const rgba = new Gdk.RGBA({red, green, blue, alpha: 1});
+        if (!rgba.equal(button.rgba))
             button.set_rgba(rgba);
     };
     sourceFromSettings();
@@ -216,10 +217,12 @@ function accentColorRow(settings: Settings, handlers: number[], narrow: Narrow):
             settings.set_boolean('accent-custom', custom);
     });
     button.connect('notify::rgba', () => {
-        const hex = (c: number): string => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0');
-        const value = `#${hex(button.rgba.red)}${hex(button.rgba.green)}${hex(button.rgba.blue)}`;
-        if (settings.get_string('accent-custom-color') !== value)
-            settings.set_string('accent-custom-color', value);
+        // Stored exactly: rounding here would come back through colorFromSettings as a slightly different colour,
+        // which the colour dialog then saves as one more custom colour.
+        const {red, green, blue} = button.rgba;
+        const [r, g, b] = settings.get_value('accent-custom-color').deepUnpack() as number[];
+        if (r !== red || g !== green || b !== blue)
+            settings.set_value('accent-custom-color', new GLib.Variant('(ddd)', [red, green, blue]));
     });
     const controls = new Gtk.Box({spacing: 8, valign: Gtk.Align.CENTER});
     controls.append(source);

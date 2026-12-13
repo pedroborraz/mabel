@@ -3,8 +3,7 @@ import GLib from 'gi://GLib';
 import {test, assert, assertEqual, tmpDir} from '../harness.js';
 import {ACCENT_COLORS, EFFECTS_DEFAULTS, HALFTONE_INKS, PIXEL_PALETTES, RAIN_COLORS, SKETCH_PAPERS, STYLE_IDS}
     from '../../src/common/effects.js';
-import {EFFECT_KEYS, EFFECT_RESIZE_KEYS, migrateAsciiMode, parseHexColor, readEffects}
-    from '../../src/common/effects-settings.js';
+import {EFFECT_KEYS, EFFECT_RESIZE_KEYS, migrateAsciiMode, readEffects} from '../../src/common/effects-settings.js';
 
 // tools/test.sh runs from the repository root, so src/schemas is reachable. Always the compiled test schema in a
 // memory backend: never the user's dconf.
@@ -38,31 +37,34 @@ test('readEffects maps keys', () => {
 const near = (got: number[], want: number[]): void =>
     assertEqual(got.map(v => v.toFixed(3)), want.map(v => v.toFixed(3)));
 
+const rgb = (r: number, g: number, b: number): GLib.Variant => new GLib.Variant('(ddd)', [r, g, b]);
+
 test('a custom accent color replaces the system one', () => {
     const s = mabelSettings();
     s.set_boolean('accent-custom', true);
-    s.set_string('accent-custom-color', '#ff8000');
-    near(readEffects(s, 'blue').accentRgb, [1, 128 / 255, 0]);
+    s.set_value('accent-custom-color', rgb(0.68685692548751831, 0.041744459420442581, 0.96333330869674683));
+    assertEqual(readEffects(s, 'blue').accentRgb, [0.68685692548751831, 0.041744459420442581, 0.96333330869674683]);
 });
 
 test('the custom color is ignored while the system one is chosen', () => {
     const s = mabelSettings();
-    s.set_string('accent-custom-color', '#ff8000');
+    s.set_value('accent-custom-color', rgb(1, 0.5, 0));
     assertEqual(readEffects(s, 'pink').accentRgb, ACCENT_COLORS.pink);
 });
 
 test('an invalid custom color falls back to the system one', () => {
-    for (const bad of ['azul', '#12', '', '#gg0000']) {
+    for (const bad of [rgb(1.5, 0, 0), rgb(-0.1, 0, 0), rgb(NaN, 0, 0)]) {
         const s = mabelSettings();
         s.set_boolean('accent-custom', true);
-        s.set_string('accent-custom-color', bad);
+        s.set_value('accent-custom-color', bad);
         assertEqual(readEffects(s, 'blue').accentRgb, ACCENT_COLORS.blue);
     }
 });
 
-test('parseHexColor reads #rrggbb only', () => {
-    near(parseHexColor('#3584E4')!, [0x35 / 255, 0x84 / 255, 0xe4 / 255]);
-    assertEqual(parseHexColor('3584e4'), null);
+test('the default custom color is the GNOME blue', () => {
+    const s = mabelSettings();
+    s.set_boolean('accent-custom', true);
+    near(readEffects(s, 'pink').accentRgb, [0x35 / 255, 0x84 / 255, 0xe4 / 255]);
 });
 
 test('the custom accent keys are effect keys', () => {
