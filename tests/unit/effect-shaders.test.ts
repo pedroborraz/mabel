@@ -7,16 +7,16 @@ import {loadShader} from '../../src/renderer/effects/shaders.js';
 const W = 64;
 const H = 48;
 const IDS: ShaderId[] = ['pixel', 'halftone', 'crt', 'rain', 'led', 'oil', 'sketch', 'poster', 'glitch', 'blur-h',
-    'blur-v', 'dim', 'accent', 'vignette'];
+    'blur-v', 'adjust'];
 
 /** Settings that put `id` in the chain, everything else at its default. */
 function settingsFor(id: ShaderId): EffectsSettings {
-    const on = (key: 'blur' | 'dim' | 'accent' | 'vignette'): EffectsSettings =>
+    const on = (key: 'blur' | 'dim'): EffectsSettings =>
         ({...EFFECTS_DEFAULTS, [key]: {...EFFECTS_DEFAULTS[key], on: true}});
     if (id === 'blur-h' || id === 'blur-v')
         return on('blur');
-    if (id === 'dim' || id === 'accent' || id === 'vignette')
-        return on(id);
+    if (id === 'adjust')
+        return on('dim');
     return {...EFFECTS_DEFAULTS, style: id as EffectsSettings['style']};
 }
 
@@ -61,6 +61,19 @@ for (const id of IDS) {
         assert(out.some((b, i) => b !== plain[i]), `${id} output equals the input`);
     });
 }
+
+test('adjust with everything off returns the input', () => {
+    if (!glAvailable())
+        return;
+    const plan = effectsChain({...EFFECTS_DEFAULTS, style: 'crt'}, [W, H], {monitorW: W, monitorH: H, fit: 'fill'});
+    const step = plan.steps.find(s => s.kind === 'shader' && s.shader === 'adjust');
+    assert(step && step.kind === 'shader', 'adjust in the plan');
+    const plain = render(null, '');
+    const out = render(loadShader('adjust'), step.uniforms);
+    assertEqual(out.length, plain.length);
+    const worst = out.reduce((m, b, i) => Math.max(m, Math.abs(b - plain[i])), 0);
+    assert(worst <= 1, `adjust off changes the image by up to ${worst}`);
+});
 
 test('glyph blocks are identical', () => {
     const block = (src: string): string => src.slice(src.indexOf('// BEGIN GLYPHS'),

@@ -37,23 +37,23 @@ test('nothing active gives an empty chain', () => {
 
 test("ascii chain matches today's AsciiBin", () => {
     const plan = effectsChain(withStyle('ascii'), [3840, 2160], target);
-    assertEqual(plan.structure, 'scale,scale,scale,scale,scale,ascii-bloom,ascii');
+    assertEqual(plan.structure, 'scale,scale,scale,scale,scale,ascii-bloom,ascii,adjust');
     const g = asciiGeometry('fill', 3840, 2160, 1920, 1080, ASCII_DEFAULTS.cellPx);
     assertEqual(plan.steps.map(s => s.size), [...g.stages, [g.gridW, g.gridH], [2 * g.gridW, g.gridH],
-        [g.outW, g.outH]]);
+        [g.outW, g.outH], [g.outW, g.outH]]);
 });
 
 test('crt chain is one shader at screen size', () => {
     const plan = effectsChain(withStyle('crt'), [1280, 720], target);
-    assertEqual(plan.structure, 'scale,crt');
-    assertEqual(plan.steps.map(s => s.size), [[1920, 1080], [1920, 1080]]);
+    assertEqual(plan.structure, 'scale,crt,adjust');
+    assertEqual(plan.steps.map(s => s.size), [[1920, 1080], [1920, 1080], [1920, 1080]]);
 });
 
 test('oil and blur run at half resolution', () => {
     const plan = effectsChain(withStyle('oil', {blur: {on: true, radius: 30}}), [1920, 1080], target);
-    assertEqual(plan.structure, 'scale,oil,scale,scale,blur-h,blur-v,scale');
+    assertEqual(plan.structure, 'scale,oil,scale,scale,blur-h,blur-v,scale,adjust');
     assertEqual(plan.steps.map(s => s.size), [[960, 540], [960, 540], [1920, 1080], [960, 540], [960, 540], [960, 540],
-        [1920, 1080]]);
+        [1920, 1080], [1920, 1080]]);
     assert(shaderStep(plan.steps, 'oil').uniforms.includes('radius=(float)4'), shaderStep(plan.steps, 'oil').uniforms);
     assert(shaderStep(plan.steps, 'blur-h').uniforms.includes('radius=(float)15'),
         shaderStep(plan.steps, 'blur-h').uniforms);
@@ -62,7 +62,30 @@ test('oil and blur run at half resolution', () => {
 test('adjustments follow the fixed order', () => {
     const s = withStyle('none', {blur: {on: true, radius: 30}, dim: {on: true, darken: 45, desaturate: 65},
         accent: {on: true, strength: 100}, vignette: {on: true, strength: 60}});
-    assertEqual(effectsChain(s, [1920, 1080], target).structure, 'scale,scale,blur-h,blur-v,scale,dim,accent,vignette');
+    assertEqual(effectsChain(s, [1920, 1080], target).structure, 'scale,scale,blur-h,blur-v,scale,adjust');
+});
+
+test('light adjustments do not change the structure', () => {
+    const structures = new Set<string>();
+    for (let bits = 0; bits < 8; bits++) {
+        const s = withStyle('crt', {dim: {on: !!(bits & 1), darken: 45, desaturate: 65},
+            accent: {on: !!(bits & 2), strength: 100}, vignette: {on: !!(bits & 4), strength: 60}});
+        structures.add(effectsChain(s, [1920, 1080], target).structure);
+    }
+    assertEqual([...structures], ['scale,crt,adjust']);
+});
+
+test('adjust is neutral when the light adjustments are off', () => {
+    const s = withStyle('crt', {dim: {on: false, darken: 45, desaturate: 65}, accent: {on: false, strength: 100},
+        vignette: {on: false, strength: 60}});
+    const u = shaderStep(effectsChain(s, [1920, 1080], target).steps, 'adjust').uniforms;
+    for (const name of ['darken', 'desaturate', 'accstrength', 'vigstrength'])
+        assert(new RegExp(`\\b${name}=\\(float\\)0(,|$)`).test(u), `${name} not neutral: ${u}`);
+});
+
+test('style none with only dim keeps a chain', () => {
+    const s = withStyle('none', {dim: {on: true, darken: 45, desaturate: 65}});
+    assertEqual(effectsChain(s, [1920, 1080], target).structure, 'scale,adjust');
 });
 
 test('unknown video size leaves sizes open', () => {
@@ -88,7 +111,7 @@ test('still freezes animation and tears', () => {
 
 test('uniform numbers carry no binary noise', () => {
     const s = withStyle('none', {dim: {on: true, darken: 45, desaturate: 65}});
-    const u = shaderStep(effectsChain(s, [1920, 1080], target).steps, 'dim').uniforms;
+    const u = shaderStep(effectsChain(s, [1920, 1080], target).steps, 'adjust').uniforms;
     assert(u.includes('darken=(float)0.45') && u.includes('desaturate=(float)0.65'), u);
 });
 

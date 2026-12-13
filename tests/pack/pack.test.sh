@@ -16,7 +16,7 @@ for f in metadata.json extension.js prefs.js stylesheet.css renderer/main.js ren
          schemas/org.gnome.shell.extensions.mabel.gschema.xml; do
     check "has $f" has "$f"
 done
-for id in ascii ascii-bloom pixel halftone crt rain led oil sketch poster glitch blur-h blur-v dim accent vignette; do
+for id in ascii ascii-bloom pixel halftone crt rain led oil sketch poster glitch blur-h blur-v adjust; do
     check "has renderer/effects/$id.frag" has "renderer/effects/$id.frag"
 done
 check "no sources, maps, tests or build files" \

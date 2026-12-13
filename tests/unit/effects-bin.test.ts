@@ -10,7 +10,7 @@ import {loadShader} from '../../src/renderer/effects/shaders.js';
 import {MissingElementError} from '../../src/renderer/sources/source.js';
 
 const ALL_SHADERS: ShaderId[] = ['ascii-bloom', 'ascii', 'pixel', 'halftone', 'crt', 'rain', 'led', 'oil', 'sketch',
-    'poster', 'glitch', 'blur-h', 'blur-v', 'dim', 'accent', 'vignette'];
+    'poster', 'glitch', 'blur-h', 'blur-v', 'adjust'];
 
 const clipUri = (pattern: string, w = 64, h = 48): string =>
     Gio.File.new_for_path(makeGlClip(`${pattern}-${w}x${h}.webm`, 30, w, h, pattern)).get_uri();
@@ -222,7 +222,7 @@ test('EffectsBin names its shader elements', () => {
         planFor({...EFFECTS_DEFAULTS, style: 'oil', blur: {on: true, radius: 30}}, 64, 48));
     for (const id of ['mabel-oil', 'mabel-blur-h', 'mabel-blur-v'])
         assert(b.bin.get_by_name(id) !== null, id);
-    assertEqual(b.structure, 'scale,oil,scale,scale,blur-h,blur-v,scale');
+    assertEqual(b.structure, 'scale,oil,scale,scale,blur-h,blur-v,scale,adjust');
 });
 
 test('the bloom pass outputs twice the grid width: the grid, then the halo', () => {

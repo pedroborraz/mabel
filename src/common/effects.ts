@@ -6,7 +6,7 @@ export const STYLE_IDS = ['none', 'ascii', 'pixel', 'halftone', 'crt', 'rain', '
     'glitch'] as const;
 export type StyleId = typeof STYLE_IDS[number];
 export type ShaderId = 'ascii-bloom' | 'ascii' | 'pixel' | 'halftone' | 'crt' | 'rain' | 'led' | 'oil' | 'sketch' |
-    'poster' | 'glitch' | 'blur-h' | 'blur-v' | 'dim' | 'accent' | 'vignette';
+    'poster' | 'glitch' | 'blur-h' | 'blur-v' | 'adjust';
 export type Rgb = [number, number, number];
 
 export const PIXEL_PALETTES = ['pico8', 'gameboy', 'video'] as const;
@@ -248,13 +248,16 @@ export function effectsChain(s: EffectsSettings, video: [number, number] | null,
         shader('blur-v', half, {radius});
         scale(out);
     }
-    if (s.dim.on)
-        shader('dim', out, {darken: s.dim.darken / 100, desaturate: s.dim.desaturate / 100});
-    if (s.accent.on)
-        shader('accent', out, {strength: s.accent.strength / 100, accr: s.accentRgb[0], accg: s.accentRgb[1],
-            accb: s.accentRgb[2]});
-    if (s.vignette.on)
-        shader('vignette', out, {strength: s.vignette.strength / 100});
+    // The light adjustments are one pass that stays in every chain, neutral when off: switching them on or off only
+    // changes uniforms, so the pipeline never has to be rebuilt for them.
+    if (steps.length > 0) {
+        shader('adjust', out, {
+            darken: s.dim.on ? s.dim.darken / 100 : 0, desaturate: s.dim.on ? s.dim.desaturate / 100 : 0,
+            accstrength: s.accent.on ? s.accent.strength / 100 : 0,
+            accr: s.accentRgb[0], accg: s.accentRgb[1], accb: s.accentRgb[2],
+            vigstrength: s.vignette.on ? s.vignette.strength / 100 : 0,
+        });
+    }
 
     return {structure: steps.map(step => step.kind === 'scale' ? 'scale' : step.shader).join(','), steps};
 }
