@@ -1,4 +1,5 @@
 import Adw from 'gi://Adw';
+import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
@@ -184,6 +185,46 @@ function adaptiveRow(title: string, control: Gtk.Widget, narrow: Narrow): {row: 
         bp.add_setter(control, 'hexpand', true);
     });
     return {row, subtitle};
+}
+
+/**
+ * "Color" of the accent tint (and of the letter rain in the accent colour): the desktop's accent colour or a custom one
+ * picked with the GTK colour dialog. The button only applies while "Custom" is chosen; the colour stays saved.
+ */
+function accentColorRow(settings: Settings, handlers: number[], narrow: Narrow): Adw.PreferencesRow {
+    const source = toggleGroup([_('System'), _('Custom')],
+        [_('The accent color of your desktop'), _('A color you pick')]);
+    const button = new Gtk.ColorDialogButton({dialog: new Gtk.ColorDialog({with_alpha: false}), valign: Gtk.Align.CENTER});
+    const sourceFromSettings = (): void => {
+        const custom = settings.get_boolean('accent-custom');
+        if (source.active !== (custom ? 1 : 0))
+            source.set_active(custom ? 1 : 0);
+        button.set_sensitive(custom);
+    };
+    const colorFromSettings = (): void => {
+        const rgba = new Gdk.RGBA();
+        if (rgba.parse(settings.get_string('accent-custom-color')) && !rgba.equal(button.rgba))
+            button.set_rgba(rgba);
+    };
+    sourceFromSettings();
+    colorFromSettings();
+    handlers.push(settings.connect('changed::accent-custom', sourceFromSettings),
+        settings.connect('changed::accent-custom-color', colorFromSettings));
+    source.connect('notify::active', () => {
+        const custom = source.active === 1;
+        if (settings.get_boolean('accent-custom') !== custom)
+            settings.set_boolean('accent-custom', custom);
+    });
+    button.connect('notify::rgba', () => {
+        const hex = (c: number): string => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0');
+        const value = `#${hex(button.rgba.red)}${hex(button.rgba.green)}${hex(button.rgba.blue)}`;
+        if (settings.get_string('accent-custom-color') !== value)
+            settings.set_string('accent-custom-color', value);
+    });
+    const controls = new Gtk.Box({spacing: 8, valign: Gtk.Align.CENTER});
+    controls.append(source);
+    controls.append(button);
+    return adaptiveRow(_('Color'), controls, narrow).row;
 }
 
 /** A slider without a number bound to an integer setting, with a word at each end (e.g. Fine … Large). */
@@ -604,8 +645,10 @@ export default class MabelPreferences extends ExtensionPreferences {
             slider('dim-darken', _('Darken'), 0, 90, _('Slight'), _('Strong')),
             slider('dim-desaturate', _('Remove color'), 0, 100, _('Slight'), _('All')),
         ]);
-        adjustment('effect-accent', _('Accent color'), _('Tints the video with the accent color of your desktop'),
-            [slider('accent-strength', _('Strength'), 0, 100, _('Subtle'), _('Full'))]);
+        adjustment('effect-accent', _('Accent color'), _('Tints the video with an accent color'), [
+            accentColorRow(settings, handlers, narrow),
+            slider('accent-strength', _('Strength'), 0, 100, _('Subtle'), _('Full')),
+        ]);
         adjustment('effect-vignette', _('Vignette'), _('Darker corners'),
             [slider('vignette-strength', _('Strength'), 0, 100, _('Subtle'), _('Strong'))]);
         return [group, adjustments];

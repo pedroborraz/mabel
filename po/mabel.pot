@@ -151,6 +151,21 @@ msgstr ""
 msgid "Choose a video"
 msgstr ""
 
+msgid "System"
+msgstr ""
+
+msgid "Custom"
+msgstr ""
+
+msgid "The accent color of your desktop"
+msgstr ""
+
+msgid "A color you pick"
+msgstr ""
+
+msgid "Color"
+msgstr ""
+
 msgid "Video"
 msgstr ""
 
@@ -379,9 +394,6 @@ msgstr ""
 msgid "Fast"
 msgstr ""
 
-msgid "Color"
-msgstr ""
-
 msgid "Green"
 msgstr ""
 
@@ -475,7 +487,7 @@ msgstr ""
 msgid "All"
 msgstr ""
 
-msgid "Tints the video with the accent color of your desktop"
+msgid "Tints the video with an accent color"
 msgstr ""
 
 msgid "Strength"

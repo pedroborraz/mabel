@@ -152,6 +152,21 @@ msgstr "Vídeos"
 msgid "Choose a video"
 msgstr "Escolha um vídeo"
 
+msgid "System"
+msgstr "Do sistema"
+
+msgid "Custom"
+msgstr "Personalizada"
+
+msgid "The accent color of your desktop"
+msgstr "A cor de destaque da sua área de trabalho"
+
+msgid "A color you pick"
+msgstr "Uma cor que você escolhe"
+
+msgid "Color"
+msgstr "Cor"
+
 msgid "Video"
 msgstr "Vídeo"
 
@@ -380,9 +395,6 @@ msgstr "Lenta"
 msgid "Fast"
 msgstr "Rápida"
 
-msgid "Color"
-msgstr "Cor"
-
 msgid "Green"
 msgstr "Verde"
 
@@ -476,8 +488,8 @@ msgstr "Tirar a cor"
 msgid "All"
 msgstr "Tudo"
 
-msgid "Tints the video with the accent color of your desktop"
-msgstr "Pinta o vídeo com a cor de destaque da sua área de trabalho"
+msgid "Tints the video with an accent color"
+msgstr "Pinta o vídeo com uma cor de destaque"
 
 msgid "Strength"
 msgstr "Intensidade"
@@ -613,6 +625,9 @@ msgstr "Copiado"
 
 msgid "Couldn't read the logs"
 msgstr "Não foi possível ler os logs"
+
+#~ msgid "Tints the video with the accent color of your desktop"
+#~ msgstr "Pinta o vídeo com a cor de destaque da sua área de trabalho"
 
 #~ msgid "ASCII mode"
 #~ msgstr "Modo ASCII"
