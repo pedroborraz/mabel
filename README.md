@@ -126,7 +126,6 @@ for Mabel. Available today: English and Brazilian Portuguese. Translations are w
 
 ## Known limitations
 
-- Effects use more GPU than the plain video
 - No X11 support
 - Only GNOME Shell 51 is supported
 
