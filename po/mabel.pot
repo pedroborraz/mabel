@@ -151,6 +151,21 @@ msgstr ""
 msgid "Choose a video"
 msgstr ""
 
+msgid "System"
+msgstr ""
+
+msgid "Custom"
+msgstr ""
+
+msgid "The accent color of your desktop"
+msgstr ""
+
+msgid "A color you pick"
+msgstr ""
+
+msgid "Color"
+msgstr ""
+
 msgid "Video"
 msgstr ""
 
@@ -167,39 +182,6 @@ msgid "No video chosen"
 msgstr ""
 
 msgid "Scaling"
-msgstr ""
-
-msgid "ASCII mode"
-msgstr ""
-
-msgid "The effect could not start; the video plays normally"
-msgstr ""
-
-msgid "Draws the video as glowing characters. Uses more GPU"
-msgstr ""
-
-msgid "Character size"
-msgstr ""
-
-msgid "Fine"
-msgstr ""
-
-msgid "Large"
-msgstr ""
-
-msgid "Glow"
-msgstr ""
-
-msgid "None"
-msgstr ""
-
-msgid "Strong"
-msgstr ""
-
-msgid "Characters in dark areas"
-msgstr ""
-
-msgid "When off, dark areas stay black"
 msgstr ""
 
 msgid "Sound"
@@ -256,7 +238,268 @@ msgstr ""
 msgid "The video may stutter for an instant when the overview or the app grid opens"
 msgstr ""
 
-msgid "No effect while ASCII mode is on"
+msgid "No effect while video effects are on"
+msgstr ""
+
+msgid "Effects"
+msgstr ""
+
+msgid "Background adjustments"
+msgstr ""
+
+msgid "They stack on top of any style, in this order"
+msgstr ""
+
+msgid "None"
+msgstr ""
+
+msgid "ASCII"
+msgstr ""
+
+msgid "Pixel art"
+msgstr ""
+
+msgid "Halftone"
+msgstr ""
+
+msgid "CRT monitor"
+msgstr ""
+
+msgid "Letter rain"
+msgstr ""
+
+msgid "LED panel"
+msgstr ""
+
+msgid "Oil painting"
+msgstr ""
+
+msgid "Pencil sketch"
+msgstr ""
+
+msgid "Poster"
+msgstr ""
+
+msgid "Glitch / VHS"
+msgstr ""
+
+msgid "The video as it is"
+msgstr ""
+
+msgid "Draws the video as glowing characters. Uses more GPU"
+msgstr ""
+
+msgid "Big square pixels with a retro palette"
+msgstr ""
+
+msgid "Printed dots, like a comic or a newspaper"
+msgstr ""
+
+msgid "An old tube screen: curved glass and scanlines"
+msgstr ""
+
+msgid "Falling letters that follow the picture"
+msgstr ""
+
+msgid "A wall of round LEDs"
+msgstr ""
+
+msgid "Brush strokes, like a painting. Uses more GPU"
+msgstr ""
+
+msgid "Pencil lines and hatching on paper"
+msgstr ""
+
+msgid "Flat bands of light with outlines"
+msgstr ""
+
+msgid "Torn, shifting lines, like a worn VHS tape"
+msgstr ""
+
+msgid "Style"
+msgstr ""
+
+msgid "Character size"
+msgstr ""
+
+msgid "Fine"
+msgstr ""
+
+msgid "Large"
+msgstr ""
+
+msgid "Glow"
+msgstr ""
+
+msgid "Strong"
+msgstr ""
+
+msgid "Characters in dark areas"
+msgstr ""
+
+msgid "When off, dark areas stay black"
+msgstr ""
+
+msgid "Pixel size"
+msgstr ""
+
+msgid "Palette"
+msgstr ""
+
+msgid "PICO-8"
+msgstr ""
+
+msgid "Game Boy"
+msgstr ""
+
+msgid "Colors of the video"
+msgstr ""
+
+msgid "Dithering"
+msgstr ""
+
+msgid "A pattern that blends the colors"
+msgstr ""
+
+msgid "Ink"
+msgstr ""
+
+msgid "Black and white"
+msgstr ""
+
+msgid "Full color (CMYK)"
+msgstr ""
+
+msgid "Dot size"
+msgstr ""
+
+msgid "Curvature"
+msgstr ""
+
+msgid "Flat"
+msgstr ""
+
+msgid "Curved"
+msgstr ""
+
+msgid "Scanlines"
+msgstr ""
+
+msgid "Speed"
+msgstr ""
+
+msgid "Slow"
+msgstr ""
+
+msgid "Fast"
+msgstr ""
+
+msgid "Green"
+msgstr ""
+
+msgid "Amber"
+msgstr ""
+
+msgid "Accent color"
+msgstr ""
+
+msgid "Letter size"
+msgstr ""
+
+msgid "Small"
+msgstr ""
+
+msgid "LED size"
+msgstr ""
+
+msgid "Brush size"
+msgstr ""
+
+msgid "Hatching"
+msgstr ""
+
+msgid "Dense"
+msgstr ""
+
+msgid "Paper"
+msgstr ""
+
+msgid "Light"
+msgstr ""
+
+msgid "Dark"
+msgstr ""
+
+msgid "Bands of light"
+msgstr ""
+
+msgid "Few"
+msgstr ""
+
+msgid "Many"
+msgstr ""
+
+msgid "Outlines"
+msgstr ""
+
+msgid "Tears"
+msgstr ""
+
+msgid "Rare"
+msgstr ""
+
+msgid "Frequent"
+msgstr ""
+
+msgid "Intensity"
+msgstr ""
+
+msgid "Subtle"
+msgstr ""
+
+msgid "The effect could not start; the video plays normally"
+msgstr ""
+
+msgid "Blur"
+msgstr ""
+
+msgid "Softens the picture. Uses more GPU"
+msgstr ""
+
+msgid "Amount"
+msgstr ""
+
+msgid "Slight"
+msgstr ""
+
+msgid "Dim"
+msgstr ""
+
+msgid "Darkens and drains the color, so windows stand out"
+msgstr ""
+
+msgid "Darken"
+msgstr ""
+
+msgid "Remove color"
+msgstr ""
+
+msgid "All"
+msgstr ""
+
+msgid "Tints the video with an accent color"
+msgstr ""
+
+msgid "Strength"
+msgstr ""
+
+msgid "Full"
+msgstr ""
+
+msgid "Vignette"
+msgstr ""
+
+msgid "Darker corners"
 msgstr ""
 
 msgid "Per monitor"

@@ -1,6 +1,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {INTERFACE_NAME, OBJECT_PATH, type OutputSpec} from '../common/control-protocol.js';
+import {serializeEffects, type EffectsSettings} from '../common/effects.js';
 import {makeLogger, type Logger} from '../common/log.js';
 
 export interface RendererEvents {
@@ -8,7 +9,7 @@ export interface RendererEvents {
     onFailed(code: string, message: string): void;
     /** One monitor's video failed; its window is gone and the other monitors keep playing. */
     onOutputFailed(monitor: number, message: string): void;
-    /** The ASCII effect could not run on one monitor; that monitor fell back to the plain video. */
+    /** The video effects could not run on one monitor; that monitor fell back to the plain video. */
     onEffectFailed(monitor: number, message: string): void;
     onDecoder(monitor: number, factory: string, hardware: boolean): void;
     onPosition(monitor: number, ns: number): void;
@@ -135,8 +136,8 @@ export class ControlServer {
         this.call('SetOffload', new GLib.Variant('(b)', [enabled]));
     }
 
-    setAscii(enabled: boolean, cellPx: number, glow: number, darkCharacters: boolean): void {
-        this.call('SetAscii', new GLib.Variant('(biib)', [enabled, cellPx, glow, darkCharacters]));
+    setEffects(s: EffectsSettings): void {
+        this.call('SetEffects', new GLib.Variant('(s)', [serializeEffects(s)]));
     }
 
     quit(): void {

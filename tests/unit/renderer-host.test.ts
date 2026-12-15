@@ -4,6 +4,10 @@ import {test, assert, assertEqual, waitFor, tmpDir} from '../harness.js';
 import {RendererHost} from '../../src/renderer-host/renderer-host.js';
 import {UNKNOWN_STATUS, type RendererStatus} from '../../src/common/renderer-status.js';
 import {FakeCompat, type FakeProc} from '../fixtures/fake-compat.js';
+import {EFFECTS_DEFAULTS, serializeEffects} from '../../src/common/effects.js';
+
+const DEFAULT_EFFECTS_JSON = serializeEffects(EFFECTS_DEFAULTS);
+const CRT = {...EFFECTS_DEFAULTS, style: 'crt' as const};
 
 const quiet = {info: () => {}, warn: () => {}, error: () => {}};
 const rendererMain = Gio.File.new_for_uri(import.meta.url).get_parent()!.get_parent()!
@@ -60,7 +64,7 @@ test('a paused monitor is sent before the monitors and the video', async () => {
         host.setOutputs(one(U1));
         await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 7, 5000);
         assertEqual(compat.procs[0].lines.slice(0, 8),
-            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setAscii', false, 10, 50, false], ['setSound', -1, 0], ['setMuted', false],
+            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setEffects', DEFAULT_EFFECTS_JSON], ['setSound', -1, 0], ['setMuted', false],
                 ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
@@ -104,7 +108,7 @@ test('a restarted renderer starts paused', async () => {
         await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 7, 5000);
         const second: FakeProc = compat.procs[1];
         assertEqual(second.lines.slice(0, 8),
-            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setAscii', false, 10, 50, false], ['setSound', -1, 0], ['setMuted', false],
+            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setEffects', DEFAULT_EFFECTS_JSON], ['setSound', -1, 0], ['setMuted', false],
                 ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
@@ -166,7 +170,7 @@ test('spawn order: paused monitors, fit mode, sound, muted, monitors, then the v
         host.setOutputs(one(U1));
         await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 7, 5000);
         assertEqual(names(compat.procs[0]).slice(0, 7),
-            ['setPlaying', 'setFitMode', 'setOffload', 'setAscii', 'setSound', 'setMuted', 'setOutputs']);
+            ['setPlaying', 'setFitMode', 'setOffload', 'setEffects', 'setSound', 'setMuted', 'setOutputs']);
         assertEqual(compat.procs[0].lines[1], ['setFitMode', 'fit']);
     } finally {
         await cleanup(host, compat);
@@ -332,7 +336,7 @@ test('spawn order: paused, fit mode, sound, muted, monitors, video', async () =>
         host.setOutputs(one(U1));
         await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 7, 5000);
         assertEqual(compat.procs[0].lines.slice(0, 8), [['setPlaying', 0, false], ['setFitMode', 'fill'],
-            ['setOffload', true], ['setAscii', false, 10, 50, false], ['setSound', 0, 0.5], ['setMuted', true], ['setOutputs', [[0, U1, -1]]]]);
+            ['setOffload', true], ['setEffects', DEFAULT_EFFECTS_JSON], ['setSound', 0, 0.5], ['setMuted', true], ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
     }
@@ -464,20 +468,20 @@ test('the position of a monitor whose video changed is forgotten, the others kep
     }
 });
 
-test('setAscii survives a restart and goes out after setOffload, before setSound', async () => {
+test('setEffects survives a restart and goes out after setOffload, before setSound', async () => {
     const {host, compat} = make();
     try {
         host.setOutputs(one(U1));
         await waitFor(() => host.state === 'running', 5000);
-        host.setAscii(true, {cellPx: 14, glow: 30, darkCharacters: false});
-        await waitFor(() => compat.procs[0].lines.filter(l => l[0] === 'setAscii').length === 2, 5000);
-        assertEqual(compat.procs[0].lines.filter(l => l[0] === 'setAscii').pop(), ['setAscii', true, 14, 30, false]);
+        host.setEffects(CRT);
+        await waitFor(() => compat.procs[0].lines.filter(l => l[0] === 'setEffects').length === 2, 5000);
+        assertEqual(compat.procs[0].lines.filter(l => l[0] === 'setEffects').pop(), ['setEffects', serializeEffects(CRT)]);
         compat.procs[0].kill();
         await pollUntil(() => compat.procs[1]?.lines.some(l => l[0] === 'setOutputs') ?? false, 5000);
         const second = names(compat.procs[1]);
-        assertEqual(compat.procs[1].lines.find(l => l[0] === 'setAscii'), ['setAscii', true, 14, 30, false]);
-        assertEqual(second.indexOf('setAscii'), second.indexOf('setOffload') + 1);
-        assertEqual(second.indexOf('setSound'), second.indexOf('setAscii') + 1);
+        assertEqual(compat.procs[1].lines.find(l => l[0] === 'setEffects'), ['setEffects', serializeEffects(CRT)]);
+        assertEqual(second.indexOf('setEffects'), second.indexOf('setOffload') + 1);
+        assertEqual(second.indexOf('setSound'), second.indexOf('setEffects') + 1);
     } finally {
         await cleanup(host, compat);
     }
@@ -494,12 +498,12 @@ test('EffectFailed sets effectError', async () => {
     }
 });
 
-test('a new setAscii clears effectError', async () => {
+test('a new setEffects clears effectError', async () => {
     const {host, compat, statuses} = make(['MABEL_FAKE_EFFECT_FAILED=0']);
     try {
         host.setOutputs(one(U1));
         await waitFor(() => statuses.some(s => s.effectError !== ''), 5000);
-        host.setAscii(false, {cellPx: 10, glow: 50, darkCharacters: true});
+        host.setEffects(EFFECTS_DEFAULTS);
         assertEqual(statuses.at(-1)?.effectError, '');
     } finally {
         await cleanup(host, compat);

@@ -68,10 +68,10 @@ can drive the renderer.
 Extension → renderer: `SetOutputs(a(isx))` (monitor, URI, start position or -1; the renderer reloads only the
 outputs whose URI changed), `SetPlaying(monitor, playing)`, `SeekStart(monitor)`,
 `SetFitMode(fill | fit | stretch | original)`, `SetSound`, `SetMuted`, `SetOffload` (graphics offload on or off, live; the "Save CPU" preference, `graphics-offload`, on by default),
-`SetAscii(enabled, cellPx, glow, darkCharacters)` (see ASCII mode), `Quit`. Renderer → extension: `Ready`,
+`SetEffects(json)` (every effect setting at once, see Video effects), `Quit`. Renderer → extension: `Ready`,
 `Failed`, `Decoder(monitor, factory, hardware)`, `Position(monitor, ns)`, `AudioTrack(monitor, present)`,
 `OutputFailed(monitor, message)` (one monitor's file failed; the others keep playing), `EffectFailed(monitor, message)`
-(the ASCII effect could not run on that monitor; it plays the plain video and the preferences say so). The interface is defined in `src/common/control-protocol.ts`.
+(the video effects could not run on that monitor; it plays the plain video and the preferences say so). The interface is defined in `src/common/control-protocol.ts`.
 
 ### Window adoption
 
@@ -157,33 +157,54 @@ monitor the choices are ignored. The preferences list monitors through Mutter's 
 clones each monitor's own window; on Shell 51 the secondary monitors' overview backgrounds live in
 `Main.layoutManager.overviewGroup`, outside `Main.overview._overview`.
 
-### ASCII mode
+### Video effects
 
-`ascii-mode` draws the video as glowing text characters (settings `ascii-cell-size`, the cell height in physical
-pixels, 6–32; `ascii-glow`, 0–100; `ascii-dark-characters`). It runs entirely on the GPU inside the renderer, as a
-GL chain wrapped around the real video sink (`src/renderer/ascii-effect.ts`):
+One style at a time (`effect-style`: ASCII, pixel art, halftone, CRT, letter rain, LED panel, oil painting, pencil
+sketch, poster or glitch) plus four background adjustments that stack on it (`effect-blur`, `effect-dim`,
+`effect-accent`, `effect-vignette`), always in that order. The settings are global: every monitor gets the same ones.
+
+- `src/common/effects.ts` is pure logic. It validates the settings (`normalizeEffects`: the same JSON goes over D-Bus
+  and in the frame helper's argv) and turns them into a **chain plan** (`effectsChain`): a list of scale and shader
+  passes with their sizes and uniforms, plus a `structure` string that names the passes only.
+- `src/common/effects-settings.ts` reads the GSettings keys, resolves the accent color (the desktop's, or
+  `accent-custom-color`) and migrates the old `ascii-mode` key to `effect-style` once.
+- `src/renderer/effects-bin.ts` builds any plan around the real video sink, inside the renderer. Each shader is one
+  complete fragment file in `src/renderer/effects/`.
 
 ```
-glupload ! glcolorconvert ! (glcolorscale ! caps) x 4 ! glcolorscale ! caps(cell grid)
-  ! glshader(bloom, ascii-bloom.frag) ! caps(2 x grid) ! glshader(ascii.frag) ! caps(on-screen size) ! gtk4paintablesink
+glupload ! glcolorconvert ! caps ! (glcolorscale | glshader) ! caps ... ! glshader(adjust) ! caps ! gtk4paintablesink
 ```
 
-- The halvings average the video down to one pixel per cell (bilinear 2x is a box filter). The bloom pass works on
-  that small grid: it copies the grid into its left half and puts a wide soft halo of the bright cells into its right
-  half. The main pass draws, for each screen pixel, the letter of its cell picked by brightness (with a per-cell
-  dither between neighboring letters), tinted with the cell color, over the halo.
+- Two plans with the same structure differ in sizes and uniforms alone. A uniform-only change is live; a size change
+  restarts the pipeline through READY; another structure rebuilds the chain.
 - The output is sized to the video's size **on screen** for the fit mode (`asciiScreenSize`, upscaling included),
-  so the letters keep their pixel size whatever the video resolution. The sizes are fixed after the first preroll
-  tells the video size, and again when a video of another size loads, the fit mode, cell size or monitor size
-  changes. Glow and dark characters are uniforms and change live.
-- Glyphs are real font letters (Go Mono, BSD license, text kept in the shader), rasterized at 6x10 and 12x20 and packed
-  2 bits per pixel into floats, because GLSL 100 has no constant arrays. `tools/gen-ascii-glyphs.py` (Python +
-  Pillow, manual, not part of the build) regenerates the block between `// BEGIN GLYPHS` and `// END GLYPHS`.
-- The frames are GL textures, not DMA-BUFs, so graphics offload cannot engage: the "Save CPU" row is dimmed while
-  ASCII mode is on, and the subtitle of the ASCII row warns that it uses more GPU.
+  so dots, letters and pixels keep their size whatever the video resolution. The video size is only known after the
+  first preroll: until then the sizes stay open.
+- Oil painting and blur run at half the on-screen resolution and are scaled back up, because their cost grows with the
+  radius.
+- **ASCII:** four halvings average the video down to one pixel per cell (bilinear 2x is a box filter). A bloom pass
+  (`ascii-bloom.frag`) works on that small grid: it copies the grid into its left half and puts a wide soft halo of the
+  bright cells into its right half. The main pass draws, for each screen pixel, the letter of its cell picked by
+  brightness (with a per-cell dither between neighboring letters), tinted with the cell color, over the halo.
+- The glyphs of the ASCII style and the letter rain are real font letters (Go Mono, BSD license, text kept in the
+  shaders), packed 2 bits per pixel into floats, because GLSL 100 has no constant arrays. `tools/gen-ascii-glyphs.py`
+  (Python + Pillow, manual, not part of the build) regenerates the block between `// BEGIN GLYPHS` and
+  `// END GLYPHS` in both files.
+- Animated styles (letter rain, glitch) add a `timeoffset` uniform to the `time` of `glshader`, which is the buffer
+  timestamp and goes back when the video loops, so the animation does not jump.
+- The frames are GL textures, not DMA-BUFs, so graphics offload cannot engage: the "Save CPU" row is dimmed while any
+  effect is on.
 - If the chain fails (missing GL element, shader error), the source swaps the plain sink back and sends `EffectFailed`.
-- The still frame goes through the same chain in the frame helper (`--ascii cellPx,glow,0|1`, GL without a display:
-  `GST_GL_WINDOW=surfaceless`). If GL fails, the helper writes the plain frame under its plain cache name.
+- Rebuilding the chain (another style, blur on or off, a new size) takes the pipeline through READY, and
+  `gtk4paintablesink` drops its frame there. The source keeps the last frame on screen meanwhile
+  (`src/renderer/frame-hold.ts`): the window shows that image until the first frame after the rebuilt pipeline is back
+  at its position, with a 2 s safety limit. Going from the plain video to a chain reads the video size from the plain
+  sink, so the clip is prepared once.
+- The light adjustments (dim, accent tint, vignette) are one `adjust` pass that stays at the end of every chain,
+  neutral when off, so switching them only changes uniforms.
+- The still frame goes through the same chain in the frame helper (`--effects <json>`, GL without a display:
+  `GST_GL_WINDOW=surfaceless`), with the animated styles frozen at a fixed moment. A new frame is made only after the
+  settings rest for a few seconds. If GL fails, the helper writes the plain frame under its plain cache name.
 
 ## Invariants
 

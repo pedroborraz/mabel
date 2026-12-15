@@ -152,6 +152,21 @@ msgstr "Vídeos"
 msgid "Choose a video"
 msgstr "Escolha um vídeo"
 
+msgid "System"
+msgstr "Do sistema"
+
+msgid "Custom"
+msgstr "Personalizada"
+
+msgid "The accent color of your desktop"
+msgstr "A cor de destaque da sua área de trabalho"
+
+msgid "A color you pick"
+msgstr "Uma cor que você escolhe"
+
+msgid "Color"
+msgstr "Cor"
+
 msgid "Video"
 msgstr "Vídeo"
 
@@ -169,39 +184,6 @@ msgstr "Nenhum vídeo escolhido"
 
 msgid "Scaling"
 msgstr "Corte"
-
-msgid "ASCII mode"
-msgstr "Modo ASCII"
-
-msgid "The effect could not start; the video plays normally"
-msgstr "O efeito não pôde iniciar; o vídeo toca normalmente"
-
-msgid "Draws the video as glowing characters. Uses more GPU"
-msgstr "Desenha o vídeo como caracteres que brilham. Usa mais da GPU"
-
-msgid "Character size"
-msgstr "Tamanho dos caracteres"
-
-msgid "Fine"
-msgstr "Fino"
-
-msgid "Large"
-msgstr "Grande"
-
-msgid "Glow"
-msgstr "Brilho"
-
-msgid "None"
-msgstr "Nenhum"
-
-msgid "Strong"
-msgstr "Forte"
-
-msgid "Characters in dark areas"
-msgstr "Caracteres nas áreas escuras"
-
-msgid "When off, dark areas stay black"
-msgstr "Desligado, as áreas escuras ficam pretas"
 
 msgid "Sound"
 msgstr "Som"
@@ -257,8 +239,269 @@ msgstr "Economizar CPU"
 msgid "The video may stutter for an instant when the overview or the app grid opens"
 msgstr "O vídeo pode engasgar um instante ao abrir a Visão Geral ou a grade de apps"
 
-msgid "No effect while ASCII mode is on"
-msgstr "Sem efeito com o modo ASCII"
+msgid "No effect while video effects are on"
+msgstr "Sem efeito com os efeitos de vídeo ligados"
+
+msgid "Effects"
+msgstr "Efeitos"
+
+msgid "Background adjustments"
+msgstr "Ajustes do fundo"
+
+msgid "They stack on top of any style, in this order"
+msgstr "Eles se somam a qualquer estilo, nesta ordem"
+
+msgid "None"
+msgstr "Nenhum"
+
+msgid "ASCII"
+msgstr "ASCII"
+
+msgid "Pixel art"
+msgstr "Pixel art"
+
+msgid "Halftone"
+msgstr "Retícula"
+
+msgid "CRT monitor"
+msgstr "Monitor CRT"
+
+msgid "Letter rain"
+msgstr "Chuva de letras"
+
+msgid "LED panel"
+msgstr "Painel de LED"
+
+msgid "Oil painting"
+msgstr "Pintura a óleo"
+
+msgid "Pencil sketch"
+msgstr "Desenho a lápis"
+
+msgid "Poster"
+msgstr "Pôster"
+
+msgid "Glitch / VHS"
+msgstr "Glitch / VHS"
+
+msgid "The video as it is"
+msgstr "O vídeo como ele é"
+
+msgid "Draws the video as glowing characters. Uses more GPU"
+msgstr "Desenha o vídeo como caracteres que brilham. Usa mais da GPU"
+
+msgid "Big square pixels with a retro palette"
+msgstr "Pixels grandes e quadrados, com uma paleta retrô"
+
+msgid "Printed dots, like a comic or a newspaper"
+msgstr "Pontos impressos, como numa revista em quadrinhos ou num jornal"
+
+msgid "An old tube screen: curved glass and scanlines"
+msgstr "Uma tela de tubo antiga: vidro curvo e linhas de varredura"
+
+msgid "Falling letters that follow the picture"
+msgstr "Letras que caem e seguem a imagem"
+
+msgid "A wall of round LEDs"
+msgstr "Uma parede de LEDs redondos"
+
+msgid "Brush strokes, like a painting. Uses more GPU"
+msgstr "Pinceladas, como num quadro. Usa mais da GPU"
+
+msgid "Pencil lines and hatching on paper"
+msgstr "Traços de lápis e hachuras no papel"
+
+msgid "Flat bands of light with outlines"
+msgstr "Faixas chapadas de luz, com contorno"
+
+msgid "Torn, shifting lines, like a worn VHS tape"
+msgstr "Linhas rasgadas e deslocadas, como numa fita VHS gasta"
+
+msgid "Style"
+msgstr "Estilo"
+
+msgid "Character size"
+msgstr "Tamanho dos caracteres"
+
+msgid "Fine"
+msgstr "Fino"
+
+msgid "Large"
+msgstr "Grande"
+
+msgid "Glow"
+msgstr "Brilho"
+
+msgid "Strong"
+msgstr "Forte"
+
+msgid "Characters in dark areas"
+msgstr "Caracteres nas áreas escuras"
+
+msgid "When off, dark areas stay black"
+msgstr "Desligado, as áreas escuras ficam pretas"
+
+msgid "Pixel size"
+msgstr "Tamanho do pixel"
+
+msgid "Palette"
+msgstr "Paleta"
+
+msgid "PICO-8"
+msgstr "PICO-8"
+
+msgid "Game Boy"
+msgstr "Game Boy"
+
+msgid "Colors of the video"
+msgstr "Cores do vídeo"
+
+msgid "Dithering"
+msgstr "Pontilhado"
+
+msgid "A pattern that blends the colors"
+msgstr "Um padrão que mistura as cores"
+
+msgid "Ink"
+msgstr "Tinta"
+
+msgid "Black and white"
+msgstr "Preto e branco"
+
+msgid "Full color (CMYK)"
+msgstr "Colorido (CMYK)"
+
+msgid "Dot size"
+msgstr "Tamanho do ponto"
+
+msgid "Curvature"
+msgstr "Curvatura"
+
+msgid "Flat"
+msgstr "Plana"
+
+msgid "Curved"
+msgstr "Curva"
+
+msgid "Scanlines"
+msgstr "Linhas de varredura"
+
+msgid "Speed"
+msgstr "Velocidade"
+
+msgid "Slow"
+msgstr "Lenta"
+
+msgid "Fast"
+msgstr "Rápida"
+
+msgid "Green"
+msgstr "Verde"
+
+msgid "Amber"
+msgstr "Âmbar"
+
+msgid "Accent color"
+msgstr "Cor de destaque"
+
+msgid "Letter size"
+msgstr "Tamanho da letra"
+
+msgid "Small"
+msgstr "Pequena"
+
+msgid "LED size"
+msgstr "Tamanho do LED"
+
+msgid "Brush size"
+msgstr "Tamanho do pincel"
+
+msgid "Hatching"
+msgstr "Hachura"
+
+msgid "Dense"
+msgstr "Densa"
+
+msgid "Paper"
+msgstr "Papel"
+
+msgid "Light"
+msgstr "Claro"
+
+msgid "Dark"
+msgstr "Escuro"
+
+msgid "Bands of light"
+msgstr "Faixas de luz"
+
+msgid "Few"
+msgstr "Poucas"
+
+msgid "Many"
+msgstr "Muitas"
+
+msgid "Outlines"
+msgstr "Contornos"
+
+msgid "Tears"
+msgstr "Rasgos"
+
+msgid "Rare"
+msgstr "Raros"
+
+msgid "Frequent"
+msgstr "Frequentes"
+
+msgid "Intensity"
+msgstr "Intensidade"
+
+msgid "Subtle"
+msgstr "Sutil"
+
+msgid "The effect could not start; the video plays normally"
+msgstr "O efeito não pôde iniciar; o vídeo toca normalmente"
+
+msgid "Blur"
+msgstr "Desfoque"
+
+msgid "Softens the picture. Uses more GPU"
+msgstr "Suaviza a imagem. Usa mais da GPU"
+
+msgid "Amount"
+msgstr "Quantidade"
+
+msgid "Slight"
+msgstr "Leve"
+
+msgid "Dim"
+msgstr "Escurecer"
+
+msgid "Darkens and drains the color, so windows stand out"
+msgstr "Escurece e tira a cor, para as janelas se destacarem"
+
+msgid "Darken"
+msgstr "Escurecer"
+
+msgid "Remove color"
+msgstr "Tirar a cor"
+
+msgid "All"
+msgstr "Tudo"
+
+msgid "Tints the video with an accent color"
+msgstr "Pinta o vídeo com uma cor de destaque"
+
+msgid "Strength"
+msgstr "Intensidade"
+
+msgid "Full"
+msgstr "Total"
+
+msgid "Vignette"
+msgstr "Vinheta"
+
+msgid "Darker corners"
+msgstr "Cantos mais escuros"
 
 msgid "Per monitor"
 msgstr "Por monitor"
@@ -382,3 +625,12 @@ msgstr "Copiado"
 
 msgid "Couldn't read the logs"
 msgstr "Não foi possível ler os logs"
+
+#~ msgid "Tints the video with the accent color of your desktop"
+#~ msgstr "Pinta o vídeo com a cor de destaque da sua área de trabalho"
+
+#~ msgid "ASCII mode"
+#~ msgstr "Modo ASCII"
+
+#~ msgid "No effect while ASCII mode is on"
+#~ msgstr "Sem efeito com o modo ASCII"

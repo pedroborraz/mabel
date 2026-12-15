@@ -25,12 +25,7 @@ export const INTERFACE_XML = `
     </method>
     <method name="SetMuted"><arg type="b" name="muted" direction="in"/></method>
     <method name="SetOffload"><arg type="b" name="enabled" direction="in"/></method>
-    <method name="SetAscii">
-      <arg type="b" name="enabled" direction="in"/>
-      <arg type="i" name="cellPx" direction="in"/>
-      <arg type="i" name="glow" direction="in"/>
-      <arg type="b" name="darkCharacters" direction="in"/>
-    </method>
+    <method name="SetEffects"><arg type="s" name="json" direction="in"/></method>
     <method name="Quit"/>
     <signal name="Ready"/>
     <signal name="Decoder">

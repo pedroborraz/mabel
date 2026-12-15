@@ -8,6 +8,11 @@ export interface BackgroundSettings {
     userValue(key: BackgroundKey): string | null;
     set(key: BackgroundKey, value: string): void;
     reset(key: BackgroundKey): void;
+    /**
+     * Runs fn and stores its writes together, once, when it returns or throws. The Shell reloads the wallpaper for
+     * every stored change, and each reload keeps graphics memory: one store per frame instead of one per key.
+     */
+    transaction(fn: () => void): void;
     /** Calls cb for changes of BACKGROUND_KEYS; returns the disconnect function. */
     watch(cb: (key: BackgroundKey) => void): () => void;
 }
@@ -70,21 +75,25 @@ export class BackgroundKeeper {
         if (saved === null) {
             // Nothing to put back, but a key still pointing at Mabel's frame would dangle once the
             // frames are pruned: give the user the defaults instead.
-            for (const key of ownKeys)
-                this.settings.reset(key);
-            if (ownKeys.length > 0)
-                this.settings.reset('picture-options');
+            this.settings.transaction(() => {
+                for (const key of ownKeys)
+                    this.settings.reset(key);
+                if (ownKeys.length > 0)
+                    this.settings.reset('picture-options');
+            });
             return;
         }
-        for (const key of BACKGROUND_KEYS) {
-            if (key === 'picture-options' ? ownKeys.length === 0 : !ownKeys.includes(key))
-                continue;
-            const v = saved[key];
-            if (v !== undefined)
-                this.settings.set(key, v);
-            else
-                this.settings.reset(key);
-        }
+        this.settings.transaction(() => {
+            for (const key of BACKGROUND_KEYS) {
+                if (key === 'picture-options' ? ownKeys.length === 0 : !ownKeys.includes(key))
+                    continue;
+                const v = saved[key];
+                if (v !== undefined)
+                    this.settings.set(key, v);
+                else
+                    this.settings.reset(key);
+            }
+        });
         this.store.clear();
     }
 
@@ -120,10 +129,12 @@ export class BackgroundKeeper {
     }
 
     private write(values: Record<BackgroundKey, string>): void {
-        for (const key of BACKGROUND_KEYS) {
-            if (this.settings.userValue(key) !== values[key])
-                this.settings.set(key, values[key]);
-        }
+        this.settings.transaction(() => {
+            for (const key of BACKGROUND_KEYS) {
+                if (this.settings.userValue(key) !== values[key])
+                    this.settings.set(key, values[key]);
+            }
+        });
     }
 
     private onChanged(key: BackgroundKey): void {

@@ -3,6 +3,7 @@ import GLib from 'gi://GLib';
 import {INTERFACE_NAME, OBJECT_PATH} from '../../src/common/control-protocol.js';
 import {test, assert, assertEqual, waitFor, tmpDir} from '../harness.js';
 import {connectControl, type RendererControl} from '../../src/renderer/control-service.js';
+import {EFFECTS_DEFAULTS, serializeEffects} from '../../src/common/effects.js';
 import {ControlServer, parseAudioTrackSignal, parseDecoderSignal, parseEffectFailedSignal, parseOutputFailedSignal, parsePositionSignal, type RendererEvents} from '../../src/renderer-host/control-server.js';
 
 const ownPid = new Gio.Credentials().get_unix_pid();
@@ -19,7 +20,7 @@ function recorder(calls: unknown[]): RendererControl {
         setMuted: m => calls.push(['setMuted', m]),
         setFitMode: m => calls.push(['setFitMode', m]),
         setOffload: e => calls.push(['setOffload', e]),
-        setAscii: (e, c, g, d) => calls.push(['setAscii', e, c, g, d]),
+        setEffects: json => calls.push(['setEffects', json]),
         seekStart: m => calls.push(['seekStart', m]),
         quit: () => calls.push(['quit']),
     };
@@ -284,15 +285,16 @@ test('SetOffload reaches the handler', async () => {
     server.close();
 });
 
-test('SetAscii reaches the renderer control', async () => {
+test('SetEffects reaches the renderer control', async () => {
     const calls: unknown[] = [];
     const server = ControlServer.create(tmpDir(), noEvents, quiet);
     server.expectPeer(ownPid);
     const svc = await connectControl(server.address, recorder(calls), () => {});
     await waitFor(() => server.connected, 2000);
-    server.setAscii(true, 12, 40, false);
+    const effects = {...EFFECTS_DEFAULTS, style: 'crt' as const};
+    server.setEffects(effects);
     await waitFor(() => calls.length === 1, 2000);
-    assertEqual(calls, [['setAscii', true, 12, 40, false]]);
+    assertEqual(calls, [['setEffects', serializeEffects(effects)]]);
     svc.close();
     server.close();
 });

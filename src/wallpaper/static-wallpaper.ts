@@ -1,29 +1,28 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import type {BackgroundKeeper} from '../core/background.js';
-import type {AsciiSettings} from '../common/ascii.js';
+import {effectsActive, serializeEffects, type EffectsSettings} from '../common/effects.js';
 import type {FitMode} from '../common/fit-mode.js';
 import type {Logger} from '../common/log.js';
 import {FRAME_NAME, FRAME_TMP_NAME, SNAPSHOT_EXIT, isOwnFrame, type SpanRegion} from '../common/frames.js';
 
-/** `ascii`: the still frame goes through the ASCII effect with these settings; null = the plain frame. */
-export interface FrameRequest { videoUri: string; width: number; height: number; fit: FitMode; ascii: AsciiSettings | null }
+/** `effects`: the still frame goes through the video effects with these settings; null = the plain frame. */
+export interface FrameRequest { videoUri: string; width: number; height: number; fit: FitMode; effects: EffectsSettings | null }
 /** A frame composed over every monitor (picture-options `spanned`); a region whose video fails shows fallbackUri. */
 export interface SpanFrameRequest { canvasW: number; canvasH: number; regions: SpanRegion[]; fallbackUri: string; fit: FitMode;
-    ascii: AsciiSettings | null }
+    effects: EffectsSettings | null }
 const isSpan = (req: FrameRequest | SpanFrameRequest): req is SpanFrameRequest => 'regions' in req;
 
 /** The helper's argv after `gjs -m <helperMain>`. */
 export function helperArgs(req: FrameRequest | SpanFrameRequest, outDir: string): string[] {
-    const ascii = req.ascii
-        ? ['--ascii', `${req.ascii.cellPx},${req.ascii.glow},${req.ascii.darkCharacters ? 1 : 0}`] : [];
+    const effects = req.effects && effectsActive(req.effects) ? ['--effects', serializeEffects(req.effects)] : [];
     if (!isSpan(req)) {
         return ['--uri', req.videoUri, '--width', String(req.width), '--height', String(req.height), '--fit', req.fit,
-            ...ascii, '--out-dir', outDir];
+            ...effects, '--out-dir', outDir];
     }
     return ['--canvas', `${req.canvasW}x${req.canvasH}`,
         ...req.regions.flatMap(r => ['--region', `${r.x},${r.y},${r.w},${r.h}`, r.uri]),
-        '--fallback', req.fallbackUri, '--fit', req.fit, ...ascii, '--out-dir', outDir];
+        '--fallback', req.fallbackUri, '--fit', req.fit, ...effects, '--out-dir', outDir];
 }
 export type FrameResult = {ok: true; path: string} | {ok: false; code: number; message: string};
 export interface FrameRunner {

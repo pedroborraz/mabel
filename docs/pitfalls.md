@@ -89,6 +89,12 @@ add a new one in the same commit that works around it.
   new crash scenario after a disable/enable, which resets the count.
 - On a real session, new extension code only loads after a new login (Wayland, cached ES modules); disabling and
   enabling does not reload it.
+- The Shell keeps graphics memory (GTT) for every wallpaper change to a new file, and each
+  `org.gnome.desktop.background` key stored on its own counts as a change: writing `picture-uri` and then
+  `picture-uri-dark` kept about 17–29 MB per still frame in the devkit, one transaction (`Gio.Settings.delay()` /
+  `apply()`) about 7 MB. In delay mode `changed` still fires synchronously inside set/reset, `apply()` emits nothing
+  and outside changes still arrive, but storing an equal value now emits `changed` (outside delay mode GSettings
+  skips it): compare before writing. There is no way back from `delay()`.
 
 ## GStreamer and the frame helper
 
@@ -127,13 +133,15 @@ add a new one in the same commit that works around it.
   lists the flags). The renderer adds that flag before `Gtk.init()` (`renderer/init-display.ts`), keeping any flags
   already set; with it, offload engages, `COVER` included (the crop goes to the subsurface viewport). GDK reads the
   variable at `Gtk.init()`, so setting it after the typelib is loaded but before init still works.
-- **GL caps do not renegotiate live in `playbin`.** Changing the capsfilters of the ASCII chain while the pipeline
+- **GL caps do not renegotiate live in `playbin`.** Changing the capsfilters of the effects chain while the pipeline
   plays makes the next buffer fail with `not-negotiated` (`glupload` refuses a size change). Go to READY, change the
   caps, then prepare again (`VideoSource.applyGeometry`). Opening the caps again for a new clip is also READY-only.
 - **Sizes fixed for one clip squash the next.** `glcolorscale` happily scales any input into fixed caps, so a chain
   sized for a 16:9 video stretches a 2:1 one with no error. `load()` reopens the sizes to learn the new video.
+- **`gtk4paintablesink` empties its paintable on PAUSED → READY** (intrinsic size 0x0): any rebuild through READY or
+  NULL shows black until the next preroll. Take `get_current_image()` before going down and show it meanwhile.
 - **READY clears the current caps.** A second size change that arrives before the restarted pipeline prerolls finds no
-  caps on the chain's pad; keep the video size seen earlier (`ascii.videoSize`) instead of reading the caps again.
+  caps on the chain's pad; keep the video size seen earlier (`fx.videoSize`) instead of reading the caps again.
 - **GLSL 100 (what `glshader` compiles):** no initialized constant arrays (pack data into floats returned by an
   if-chain; a highp float holds 24 exact bits); floats in `#define` and arithmetic must be written `10.0`, not `10`;
   `half` is a reserved word. Snap pixel coordinates to the pixel center, `floor(v_texcoord * res) + 0.5`.
@@ -141,13 +149,19 @@ add a new one in the same commit that works around it.
   gives 319 on some drivers. Add a small bias, `floor(res / cs + 0.001)`.
 - **`glshader` uniforms in GJS:** `Gst.Structure.from_string` returns `[structure, end]` despite the typings. Uniform
   values are floats: `cellw=(float)6`.
+- **The `time` uniform of `glshader` is the buffer timestamp**, not a running clock: it goes back on every seek, the loop
+  included. Animated shaders add an offset that grows by the position left behind.
+- **A uniform named like a GLSL built-in hides it:** a global `dot` uniform breaks every `dot()` call in the shader.
 - **GL without a display:** the frame helper has no window; `GST_GL_WINDOW=surfaceless` makes GstGL work without a
   compositor. `GST_GL_PLATFORM=none` makes it fail, which the tests use for the fallback.
 - **An `appsrc` → `appsink` pipeline may never post EOS on the bus** after `end-of-stream`. Wait on the appsink
-  (`try-pull-sample` in short steps) and check the bus for errors in between (`asciiSample` in `snapshot.ts`).
+  (`try-pull-sample` in short steps) and check the bus for errors in between (`effectsSample` in `snapshot.ts`).
 
 ## Tests
 
+- **Tests with the real `gtk4paintablesink`:** without `Gtk.init` its paintable gets no frames, and a sink created before
+  `Gtk.init` in the same process makes a later `playbin` abort in `gstplaysink.c` (`!element_bus`). Initialize GTK when
+  the test file loads (`Gtk.init_check()`, false in the CI container: those tests skip).
 - `waitFor` in the test harness spins the main context synchronously; Promise jobs only run after it returns. For
   tests that depend on a Promise (process exit, restart), use a loop that awaits a `GLib.timeout_add`
   (`pollUntil` in `tests/unit/renderer-host.test.ts`).
@@ -172,7 +186,7 @@ add a new one in the same commit that works around it.
 - In a container, GdkPixbuf's PNG loader (glycin) sandboxes its decoders with `bwrap`, which needs namespaces: run
   the container with `--privileged` (see `.github/workflows/ci.yml`).
 - In GStreamer tests, wait with `waitFor`, not `setTimeout`: code that runs inside a timer's dispatch delays the next
-  pipeline's bus watch until the test gives up (`wait()` in `tests/unit/video-source-ascii.test.ts`).
+  pipeline's bus watch until the test gives up (`wait()` in `tests/unit/video-source-effects.test.ts`).
 - `openh264dec` only decodes the baseline profile; mp4 test clips made by `x264enc` need `avdec_h264`.
 
 ## Preferences (libadwaita)

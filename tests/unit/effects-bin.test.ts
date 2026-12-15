@@ -2,10 +2,15 @@ import Gio from 'gi://Gio';
 import Gst from 'gi://Gst?version=1.0';
 import {test, assert, assertEqual} from '../harness.js';
 import {glAvailable, makeGlClip, settle} from '../fixtures/gl.js';
-import {asciiGeometry, ASCII_DEFAULTS, type AsciiSettings} from '../../src/common/ascii.js';
-import {AsciiBin, ASCII_BLOOM_NAME, ASCII_SHADER_NAME, loadAsciiShader, type AsciiShaders}
-    from '../../src/renderer/ascii-effect.js';
+import {ASCII_DEFAULTS, type AsciiSettings} from '../../src/common/ascii.js';
+import {EFFECTS_DEFAULTS, effectsChain, type ChainPlan, type EffectsSettings, type ShaderId}
+    from '../../src/common/effects.js';
+import {EffectsBin} from '../../src/renderer/effects-bin.js';
+import {loadShader} from '../../src/renderer/effects/shaders.js';
 import {MissingElementError} from '../../src/renderer/sources/source.js';
+
+const ALL_SHADERS: ShaderId[] = ['ascii-bloom', 'ascii', 'pixel', 'halftone', 'crt', 'rain', 'led', 'oil', 'sketch',
+    'poster', 'glitch', 'blur-h', 'blur-v', 'adjust'];
 
 const clipUri = (pattern: string, w = 64, h = 48): string =>
     Gio.File.new_for_path(makeGlClip(`${pattern}-${w}x${h}.webm`, 30, w, h, pattern)).get_uri();
@@ -15,23 +20,26 @@ function sinkSize(sink: Gst.Element): string {
     return s ? `${s.get_int('width')[1]}x${s.get_int('height')[1]}` : 'none';
 }
 
-function playbinWith(uri: string, sink: Gst.Element, shaders: AsciiShaders = loadAsciiShader()):
-    {p: Gst.Element; ascii: AsciiBin} {
-    const ascii = AsciiBin.create(sink, shaders);
+/** The plan for a w×h video on a monW×monH monitor, fit 'fill'. */
+const planFor = (s: EffectsSettings, w: number, h: number, monW = w, monH = h): ChainPlan =>
+    effectsChain(s, [w, h], {monitorW: monW, monitorH: monH, fit: 'fill'});
+const ascii = (a: AsciiSettings = ASCII_DEFAULTS): EffectsSettings => ({...EFFECTS_DEFAULTS, style: 'ascii', ascii: a});
+
+function playbinWith(uri: string, sink: Gst.Element, plan: ChainPlan, load = loadShader):
+    {p: Gst.Element; fx: EffectsBin} {
+    const fx = EffectsBin.create(sink, plan, load);
     const p = Gst.ElementFactory.make('playbin', null)!;
     p.set_property('uri', uri);
     p.set_property('flags', 0x1); // video only
-    p.set_property('video-sink', ascii.bin);
-    return {p, ascii};
+    p.set_property('video-sink', fx.bin);
+    return {p, fx};
 }
 
-/** The first frame of a w×h clip of `pattern` through the ASCII chain at the same size, as RGBA bytes. */
-function renderRgba(pattern: string, w: number, h: number, s: AsciiSettings, shaders = loadAsciiShader()): Uint8Array {
+/** The first frame of a w×h clip of `pattern` through the chain of `s` at the same size, as RGBA bytes. */
+function renderRgba(pattern: string, w: number, h: number, s: EffectsSettings, load = loadShader): Uint8Array {
     const sink = Gst.parse_bin_from_description('gldownload ! appsink name=out caps=video/x-raw,format=RGBA', true);
-    const {p, ascii} = playbinWith(clipUri(pattern, w, h), sink, shaders);
+    const {p} = playbinWith(clipUri(pattern, w, h), sink, planFor(s, w, h), load);
     try {
-        ascii.setGeometry(asciiGeometry('fill', w, h, w, h, s.cellPx));
-        ascii.setUniforms(s);
         p.set_state(Gst.State.PAUSED);
         assertEqual(settle(p), Gst.State.PAUSED);
         const appsink = sink.get_by_name('out')!;
@@ -77,9 +85,14 @@ function glyphTables(src: string): Record<string, number[][]> {
     return tables;
 }
 
-test('loadAsciiShader reads the shipped shaders', () => {
-    const {bloom, main: src} = loadAsciiShader();
-    assert(bloom.includes('uniform float aspect;'), 'bloom pass aspect uniform');
+test('loadShader reads the shipped shaders', () => {
+    for (const id of ALL_SHADERS) {
+        const src = loadShader(id);
+        assert(src.startsWith('#version 100'), `${id} is GLSL 100`);
+        assert(src.includes('void main()'), `${id} has a main`);
+    }
+    assert(loadShader('ascii-bloom').includes('uniform float aspect;'), 'bloom pass aspect uniform');
+    const src = loadShader('ascii');
     for (const u of ['cellw', 'cellh', 'bloom', 'dark'])
         assert(src.includes(`uniform float ${u};`), `${u} uniform`);
     assert(src.includes('floor(v_texcoord * res) + 0.5'), 'pixel-centre snap');
@@ -87,7 +100,7 @@ test('loadAsciiShader reads the shipped shaders', () => {
 });
 
 test('glyph tables are well formed', () => {
-    const tables = glyphTables(loadAsciiShader().main);
+    const tables = glyphTables(loadShader('ascii'));
     for (const [name, pixelsPerFloat, floats] of [['glyphSmall', 12, 5], ['glyphLarge', 12, 20]] as const) {
         const glyphs = tables[name];
         assertEqual(glyphs.length, 20, `${name} glyph count`);
@@ -108,18 +121,17 @@ test('glyph tables are well formed', () => {
     }
 });
 
-test('AsciiBin renders at the geometry size after a READY cycle', () => {
+test('EffectsBin renders at the geometry size after a READY cycle', () => {
     if (!glAvailable())
         return;
     const sink = Gst.ElementFactory.make('fakesink', null)!;
-    const {p, ascii} = playbinWith(clipUri('white'), sink);
+    const open = effectsChain(ascii(), null, {monitorW: 128, monitorH: 96, fit: 'fill'});
+    const {p, fx} = playbinWith(clipUri('white'), sink, open);
     try {
         p.set_state(Gst.State.PAUSED);
         assertEqual(settle(p), Gst.State.PAUSED);
         assertEqual(sinkSize(sink), '64x48', 'open caps pass the video size through');
-        const g = asciiGeometry('fill', 64, 48, 128, 96, 10);
-        ascii.setGeometry(g);
-        ascii.setUniforms(ASCII_DEFAULTS);
+        assertEqual(fx.apply(planFor(ascii(), 64, 48, 128, 96)), true);
         p.set_state(Gst.State.READY);
         p.set_state(Gst.State.PAUSED);
         assertEqual(settle(p), Gst.State.PAUSED);
@@ -129,17 +141,19 @@ test('AsciiBin renders at the geometry size after a READY cycle', () => {
     }
 });
 
-test('AsciiBin output is characters, not the flat video', () => {
+test('EffectsBin output is characters, not the flat video', () => {
     if (!glAvailable())
         return;
-    const [dark, bright] = darkAndBright(renderRgba('white', 64, 48, {cellPx: 10, glow: 0, darkCharacters: true}), 64, 48);
+    const [dark, bright] = darkAndBright(
+        renderRgba('white', 64, 48, ascii({cellPx: 10, glow: 0, darkCharacters: true})), 64, 48);
     assert(dark > 64 && bright > 64, `glyphs on a background (dark=${dark}, bright=${bright})`);
 });
 
 test('large cells use the large glyph table and still draw characters', () => {
     if (!glAvailable())
         return;
-    const [dark, bright] = darkAndBright(renderRgba('white', 128, 96, {cellPx: 24, glow: 0, darkCharacters: true}), 128, 96);
+    const [dark, bright] = darkAndBright(
+        renderRgba('white', 128, 96, ascii({cellPx: 24, glow: 0, darkCharacters: true})), 128, 96);
     assert(dark > 256 && bright > 256, `glyphs on a background (dark=${dark}, bright=${bright})`);
 });
 
@@ -155,8 +169,8 @@ test('bloom lights the dark around a bright area', () => {
                 sum += lumaAt(px, w, x, y);
         return sum / ((x1 - x0) * h);
     };
-    const withBloom = renderRgba('bar', w, h, {cellPx: 10, glow: 100, darkCharacters: false});
-    const without = renderRgba('bar', w, h, {cellPx: 10, glow: 0, darkCharacters: false});
+    const withBloom = renderRgba('bar', w, h, ascii({cellPx: 10, glow: 100, darkCharacters: false}));
+    const without = renderRgba('bar', w, h, ascii({cellPx: 10, glow: 0, darkCharacters: false}));
     const nearWith = mean(withBloom, 30, 48), nearWithout = mean(without, 30, 48);
     assert(nearWith > nearWithout + 0.01, `halo next to the bar (${nearWith} vs ${nearWithout})`);
     const farWith = mean(withBloom, 120, 256), farWithout = mean(without, 120, 256);
@@ -169,11 +183,10 @@ test('the shader reads the right grid texel when the size divides exactly into c
     // 1920/6 and 1080/10 are exact: a GPU may compute width / cellw through an approximate reciprocal and get
     // 319.99998, so a floor() there would see 319 cells and sample the wrong texels. The same shader with the
     // values compiled in as constants is the reference.
-    const s: AsciiSettings = {cellPx: 10, glow: 50, darkCharacters: false};
-    const shipped = loadAsciiShader();
-    const constants = {...shipped, main: shipped.main
+    const s = ascii({cellPx: 10, glow: 50, darkCharacters: false});
+    const constants = (id: ShaderId): string => id !== 'ascii' ? loadShader(id) : loadShader(id)
         .replace('uniform float cellw;', '#define cellw 6.0').replace('uniform float cellh;', '#define cellh 10.0')
-        .replace('uniform float bloom;', '#define bloom 0.45').replace('uniform float dark;', '#define dark 0.0')};
+        .replace('uniform float bloom;', '#define bloom 0.45').replace('uniform float dark;', '#define dark 0.0');
     const viaUniforms = renderRgba('smpte', 1920, 1080, s);
     const reference = renderRgba('smpte', 1920, 1080, s, constants);
     let differing = 0;
@@ -185,11 +198,12 @@ test('the shader reads the right grid texel when the size divides exactly into c
     assert(differing < 1920 * 1080 / 1000, `${differing} pixels differ from the constant-compiled shader`);
 });
 
-test('AsciiBin.create throws MissingElementError for a missing GL element', () => {
+test('EffectsBin.create throws MissingElementError for a missing GL element', () => {
     const sink = Gst.ElementFactory.make('fakesink', null)!;
     let err: unknown = null;
     try {
-        AsciiBin.create(sink, {bloom: 'void main() {}', main: 'void main() {}'}, (name: string) => (name === 'glshader' ? null : Gst.ElementFactory.make(name, null)));
+        EffectsBin.create(sink, planFor(ascii(), 64, 48), () => 'void main() {}',
+            (name: string) => (name === 'glshader' ? null : Gst.ElementFactory.make(name, null)));
     } catch (e) {
         err = e;
     }
@@ -197,29 +211,103 @@ test('AsciiBin.create throws MissingElementError for a missing GL element', () =
     assertEqual((err as MissingElementError).element, 'glshader');
 });
 
-test('AsciiBin names its shader elements', () => {
+test('EffectsBin names its shader elements', () => {
     if (!glAvailable())
         return;
-    const ascii = AsciiBin.create(Gst.ElementFactory.make('fakesink', null)!, loadAsciiShader());
-    assert(ascii.bin.get_by_name(ASCII_SHADER_NAME) !== null);
-    assert(ascii.bin.get_by_name(ASCII_BLOOM_NAME) !== null);
+    const sink = Gst.ElementFactory.make('fakesink', null)!;
+    const a = EffectsBin.create(sink, planFor(ascii(), 64, 48));
+    assert(a.bin.get_by_name('mabel-ascii') !== null);
+    assert(a.bin.get_by_name('mabel-ascii-bloom') !== null);
+    const b = EffectsBin.create(Gst.ElementFactory.make('fakesink', null)!,
+        planFor({...EFFECTS_DEFAULTS, style: 'oil', blur: {on: true, radius: 30}}, 64, 48));
+    for (const id of ['mabel-oil', 'mabel-blur-h', 'mabel-blur-v'])
+        assert(b.bin.get_by_name(id) !== null, id);
+    assertEqual(b.structure, 'scale,oil,scale,scale,blur-h,blur-v,scale,adjust');
 });
 
 test('the bloom pass outputs twice the grid width: the grid, then the halo', () => {
     if (!glAvailable())
         return;
     const sink = Gst.ElementFactory.make('fakesink', null)!;
-    const {p, ascii} = playbinWith(clipUri('white', 128, 96), sink);
+    const plan = planFor(ascii(), 128, 96);
+    const {p, fx} = playbinWith(clipUri('white', 128, 96), sink, plan);
     try {
-        const g = asciiGeometry('fill', 128, 96, 128, 96, 10);
-        ascii.setGeometry(g);
-        ascii.setUniforms(ASCII_DEFAULTS);
         p.set_state(Gst.State.PAUSED);
         assertEqual(settle(p), Gst.State.PAUSED);
-        const caps = ascii.bin.get_by_name(ASCII_BLOOM_NAME)!.get_static_pad('src')!.get_current_caps()!.get_structure(0);
-        assertEqual(`${caps.get_int('width')[1]}x${caps.get_int('height')[1]}`, `${2 * g.gridW}x${g.gridH}`);
+        const caps = fx.bin.get_by_name('mabel-ascii-bloom')!.get_static_pad('src')!.get_current_caps()!
+            .get_structure(0);
+        const bloom = plan.steps.find(s => s.kind === 'shader' && s.shader === 'ascii-bloom')!.size!;
+        assertEqual(`${caps.get_int('width')[1]}x${caps.get_int('height')[1]}`, `${bloom[0]}x${bloom[1]}`);
         assertEqual(sinkSize(sink), '128x96');
     } finally {
         p.set_state(Gst.State.NULL);
     }
+});
+
+test('structure mismatch throws on apply', () => {
+    const sink = Gst.ElementFactory.make('fakesink', null)!;
+    const fx = EffectsBin.create(sink, planFor({...EFFECTS_DEFAULTS, style: 'crt'}, 64, 48));
+    let threw = false;
+    try {
+        fx.apply(planFor({...EFFECTS_DEFAULTS, style: 'pixel'}, 64, 48));
+    } catch {
+        threw = true;
+    }
+    assert(threw, 'a different structure must be rebuilt, not applied');
+});
+
+test('apply reports size changes only', () => {
+    if (!glAvailable())
+        return;
+    const sink = Gst.ElementFactory.make('fakesink', null)!;
+    const crt = (curvature: number): EffectsSettings => ({...EFFECTS_DEFAULTS, style: 'crt',
+        crt: {curvature, scanlines: 60}});
+    const fx = EffectsBin.create(sink, planFor(crt(50), 64, 48));
+    assertEqual(fx.apply(planFor(crt(10), 64, 48)), false, 'uniform only');
+    assertEqual(fx.apply(planFor(crt(10), 64, 48, 128, 96)), true, 'new monitor size');
+});
+
+test('half-resolution chain outputs screen size', () => {
+    if (!glAvailable())
+        return;
+    const sink = Gst.ElementFactory.make('fakesink', null)!;
+    const plan = planFor({...EFFECTS_DEFAULTS, style: 'oil', blur: {on: true, radius: 30}}, 128, 96);
+    const {p, fx} = playbinWith(clipUri('smpte', 128, 96), sink, plan);
+    try {
+        p.set_state(Gst.State.PAUSED);
+        assertEqual(settle(p), Gst.State.PAUSED);
+        assertEqual(sinkSize(sink), '128x96');
+        const caps = fx.bin.get_by_name('mabel-oil')!.get_static_pad('src')!.get_current_caps()!.get_structure(0);
+        assertEqual(`${caps.get_int('width')[1]}x${caps.get_int('height')[1]}`, '64x48');
+    } finally {
+        p.set_state(Gst.State.NULL);
+    }
+});
+
+test('an empty plan links the sink directly', () => {
+    if (!glAvailable())
+        return;
+    const sink = Gst.ElementFactory.make('fakesink', null)!;
+    const plan = planFor(EFFECTS_DEFAULTS, 64, 48);
+    assertEqual(plan.steps.length, 0);
+    const {p} = playbinWith(clipUri('white'), sink, plan);
+    try {
+        p.set_state(Gst.State.PAUSED);
+        assertEqual(settle(p), Gst.State.PAUSED);
+        assertEqual(sinkSize(sink), '64x48');
+    } finally {
+        p.set_state(Gst.State.NULL);
+    }
+});
+
+test('resizes tells in advance whether apply would change a size, and changes nothing', () => {
+    if (!glAvailable())
+        return;
+    const sink = Gst.ElementFactory.make('fakesink', null)!;
+    const fx = EffectsBin.create(sink, planFor({...EFFECTS_DEFAULTS, style: 'crt'}, 64, 48));
+    const bigger = planFor({...EFFECTS_DEFAULTS, style: 'crt'}, 64, 48, 128, 96);
+    assertEqual(fx.resizes(bigger), true);
+    assertEqual(fx.resizes(bigger), true, 'asking twice changes nothing');
+    assertEqual(fx.apply(bigger), true);
+    assertEqual(fx.resizes(bigger), false);
 });

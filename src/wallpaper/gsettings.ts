@@ -3,8 +3,20 @@ import GLib from 'gi://GLib';
 import {BACKGROUND_KEYS, type BackgroundKey, type BackgroundSettings, type SavedBackground,
     type SavedBackgroundStore} from '../core/background.js';
 
-/** Adapter over org.gnome.desktop.background; `changed` is emitted synchronously by set()/reset(). */
+/**
+ * Adapter over org.gnome.desktop.background; `changed` is emitted synchronously by set()/reset().
+ *
+ * Takes ownership of `settings`: it stays in delay-apply mode for good, so every write is applied here, at once
+ * outside a transaction and once at the end of one. In delay mode set()/reset() still emit `changed` synchronously,
+ * apply() emits nothing, and changes made by others still arrive.
+ */
 export function desktopBackground(settings: Gio.Settings): BackgroundSettings {
+    settings.delay();
+    let depth = 0;
+    const store = (): void => {
+        if (depth === 0)
+            settings.apply();
+    };
     return {
         userValue(key: BackgroundKey): string | null {
             const v = settings.get_user_value(key);
@@ -12,9 +24,20 @@ export function desktopBackground(settings: Gio.Settings): BackgroundSettings {
         },
         set(key: BackgroundKey, value: string): void {
             settings.set_string(key, value);
+            store();
         },
         reset(key: BackgroundKey): void {
             settings.reset(key);
+            store();
+        },
+        transaction(fn: () => void): void {
+            depth++;
+            try {
+                fn();
+            } finally {
+                depth--;
+                store();
+            }
         },
         watch(cb: (key: BackgroundKey) => void): () => void {
             const id = settings.connect('changed', (_s: Gio.Settings, key: string) => {

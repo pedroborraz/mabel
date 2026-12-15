@@ -12,9 +12,12 @@ check() { # check <description> <command...>
     if "$@" >/dev/null 2>&1; then echo "ok   $desc"; else echo "FAIL $desc"; fail=1; fi
 }
 has() { grep -qxF "$1" <<<"$LIST"; }
-for f in metadata.json extension.js prefs.js stylesheet.css renderer/main.js renderer/snapshot.js renderer/ascii.frag renderer/ascii-bloom.frag po/pt_BR.po \
+for f in metadata.json extension.js prefs.js stylesheet.css renderer/main.js renderer/snapshot.js po/pt_BR.po \
          schemas/org.gnome.shell.extensions.mabel.gschema.xml; do
     check "has $f" has "$f"
+done
+for id in ascii ascii-bloom pixel halftone crt rain led oil sketch poster glitch blur-h blur-v adjust; do
+    check "has renderer/effects/$id.frag" has "renderer/effects/$id.frag"
 done
 check "no sources, maps, tests or build files" \
     bash -c '! grep -qE "\.ts$|\.map$|^tests?/|tsconfig|package(-lock)?\.json|frame-probe|probe/" <<<"$1"' _ "$LIST"

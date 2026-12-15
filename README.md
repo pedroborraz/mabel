@@ -10,14 +10,14 @@
 
 Mabel plays a video in a loop as your desktop background. The video is decoded in a separate process, it pauses whenever you cannot see it!
 
-Mabel can also turn any video into **ASCII art**: the picture is redrawn as glowing text characters, live, on your
-desktop (see [ASCII mode](#ascii-mode))
+Mabel can also redraw any video live with an **effect**: ASCII art in glowing text characters, pixel art, letter rain, oil
+painting and more (see [Effects](#effects))
 
 ## Features
 
-- **ASCII mode**: draws the video as glowing text characters. You can adjust the character size and the glow, and
-  optionally show faint characters in dark areas. It runs entirely on the GPU, and the still wallpaper gets the same
-  look (details [below](#ascii-mode))
+- **Effects**: ten styles (ASCII, pixel art, halftone, CRT monitor, letter rain, LED panel, oil painting, pencil sketch,
+  poster and glitch) and four background adjustments (blur, dim, accent color and vignette) that stack on top. They
+  run entirely on the GPU, and the still wallpaper gets the same look (details [below](#effects))
 - Any video GStreamer can play (mp4, webm, H.264, H.265, VP9…) loops as your background, with hardware decoding
   (VA-API) when available
 - Four fit modes: fill (crop), fit (black bars), stretch and original size
@@ -38,27 +38,36 @@ desktop (see [ASCII mode](#ascii-mode))
   turn Mabel off
 - If the video process crashes, Mabel restarts it. If it keeps crashing, Mabel gives up and leaves the still wallpaper
 
-## ASCII mode
+## Effects
 
-Turn on **ASCII mode** in the **Video** page of the preferences and the video is drawn with real font letters
-(Go Mono) instead of pixels: each character is picked by the brightness of its patch of the picture, tinted with that
-patch's color, and surrounded by a soft glow. It follows the video live, in every fit mode and on every monitor, and
-the still frame that becomes your GNOME wallpaper gets the same treatment.
+Pick a **style** in the **Video** page of the preferences and the video is redrawn with it, live, in every fit mode and
+on every monitor. One style runs at a time:
 
-| Setting | What it does |
-|---|---|
-| Character size | From fine (small letters, closer to the original picture) to large (bold, readable text) |
-| Glow | The halo around bright areas, from none to strong |
-| Characters in dark areas | Off (default): dark areas stay black. On: faint characters fill them |
+| Style | What it looks like | What you can adjust |
+|---|---|---|
+| ASCII | Glowing text characters in real font letters (Go Mono), picked by brightness and tinted with the video's colors | Character size, glow, faint characters in dark areas |
+| Pixel art | Big square pixels with a retro palette | Pixel size, palette (PICO-8, Game Boy, the video's colors), dithering |
+| Halftone | Printed dots, like a comic or a newspaper | Ink (black and white, CMYK), dot size |
+| CRT monitor | An old tube screen | Curvature, scanlines |
+| Letter rain | Falling letters that follow the picture | Speed, color, letter size |
+| LED panel | A wall of round LEDs | LED size |
+| Oil painting | Brush strokes | Brush size |
+| Pencil sketch | Pencil lines and hatching on paper | Hatching, light or dark paper |
+| Poster | Flat bands of light | Number of bands, outlines |
+| Glitch / VHS | Torn, shifting lines, like a worn tape | How often it tears, intensity |
 
-All three change live, while the video plays. The letters keep the same size on screen whatever the video resolution.
+**Background adjustments** stack on top of any style, or on the plain video: **blur**, **dim** (darken and remove
+color), **accent color** (tints the video with the accent color of your desktop or one you pick) and **vignette**.
 
 Things to know:
 
-- It costs more than the plain video, mostly GPU work. The preferences say "Uses more GPU" on the row
-- It turns off the *Save CPU* option (graphics offload) while it is on, because the effect needs the frames in GPU
+- Everything changes while the video plays. The still frame that becomes your GNOME wallpaper gets the same look, a
+  few seconds after your last change
+- Sizes are in screen pixels, so they look the same whatever the video resolution
+- Effects cost more than the plain video, mostly GPU work. The preferences say "Uses more GPU" on the heaviest ones
+- They turn off the *Save CPU* option (graphics offload) while any of them is on, because they need the frames in GPU
   memory rather than handed straight to the screen
-- It needs no extra package (the OpenGL elements come with GStreamer's base plugins). If the effect cannot start
+- They need no extra package (the OpenGL elements come with GStreamer's base plugins). If a style cannot start
   anyway, for example because OpenGL is unavailable, Mabel plays the plain video and the preferences say so
 
 ## Requirements
@@ -106,7 +115,7 @@ To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Usage
 
-The preferences have three pages: **Video** (file, fit mode, ASCII mode, sound, top-bar button), **Pausing** (pause rules) and
+The preferences have three pages: **Video** (file, fit mode, effects, sound, top-bar button), **Pausing** (pause rules) and
 **About** (language, version and status). The top-bar button gives quick access to pause, restart and volume
 
 ## Languages
@@ -117,7 +126,6 @@ for Mabel. Available today: English and Brazilian Portuguese. Translations are w
 
 ## Known limitations
 
-- ASCII mode uses more GPU than the plain video
 - No X11 support
 - Only GNOME Shell 51 is supported
 

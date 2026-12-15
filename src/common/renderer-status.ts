@@ -9,7 +9,7 @@ export interface RendererStatus {
     audioTrack: boolean | null;
     /** Names of the monitors whose own video failed (they show the still frame; the others keep playing). */
     failedMonitors: readonly string[];
-    /** Why the ASCII effect could not run (the plain video plays instead); '' when there is no such error. */
+    /** Why the video effects could not run (the plain video plays instead); '' when there is no such error. */
     effectError: string;
 }
 
