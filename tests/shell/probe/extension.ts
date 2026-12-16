@@ -1374,6 +1374,72 @@ export default class MabelProbe extends Extension {
             }
         });
 
+        await this.scenario('desktop-icons-above', async () => {
+            // Desktop icon extensions (Gtk4 DING) own a DESKTOP-typed window as well and lower it to the bottom of
+            // the stack every time it is raised (a click on the desktop). It must still end up above the video.
+            const own = windows().find(isMonitorWindow);
+            if (!own)
+                throw new Error('no renderer window');
+            const icons = await this.launchTestWindow();
+            let restacks = 0;
+            const rid = global.display.connect('restacked', () => { restacks++; });
+            // Same rule as Gtk4 DING: after `raised`, lower unless already the bottom window.
+            const lowerId = icons.connect_after('raised', () => {
+                const all = global.workspace_manager.get_active_workspace().list_windows();
+                if (global.display.sort_windows_by_stacking(all)[0] !== icons)
+                    icons.lower();
+            });
+            const iconsAbove = (): boolean =>
+                global.display.sort_windows_by_stacking([own, icons])[1] === icons;
+            // Order of the actors in each painted frame: one frame with the video on top is a visible flicker.
+            let painted = 0;
+            let covered = 0;
+            const paintId = global.stage.connect('after-paint', () => {
+                const actors = global.window_group.get_children();
+                const ownActor = own.get_compositor_private() as never;
+                const iconsActor = icons.get_compositor_private() as never;
+                painted++;
+                if (actors.indexOf(ownActor) > actors.indexOf(iconsActor))
+                    covered++;
+            });
+            try {
+                // Retyping a focused window makes Mutter pick another focus; a real icons window is retyped as it maps.
+                await this.focusArrives(icons, 2000);
+                global.display.unset_input_focus(global.get_current_time());
+                icons.set_type(Meta.WindowType.DESKTOP);
+                icons.stick();
+                // A click on the desktop focuses the icons window and raises it.
+                icons.focus(global.get_current_time());
+                await waitUntil(() => global.display.focus_window === icons, 2000, 'icons window focused');
+                await sleep(300);
+                painted = 0;
+                covered = 0;
+                for (let i = 1; i <= 3; i++) {
+                    icons.raise();
+                    await sleep(300);
+                    if (!iconsAbove())
+                        throw new Error(`the video covers the desktop icons window after raise ${i}`);
+                }
+                if (painted === 0)
+                    throw new Error('no frame was painted during the raises');
+                if (covered > 0)
+                    throw new Error(`the icons flicker: ${covered} of ${painted} frames with the video on top`);
+                if (global.display.focus_window !== icons)
+                    throw new Error('the icons window lost the focus');
+                // The two extensions must not fight for the bottom forever.
+                restacks = 0;
+                await sleep(1000);
+                if (restacks > 2)
+                    throw new Error(`stacking does not settle: ${restacks} restacks in 1 s`);
+            } finally {
+                global.stage.disconnect(paintId);
+                global.display.disconnect(rid);
+                icons.disconnect(lowerId);
+                this.closeTestWindow();
+                await waitUntil(() => !byTitle('mabel-test-window'), 5000, 'icons window gone');
+            }
+        });
+
         await this.scenario('pause-maximized', async () => {
             await this.withPauseState(async tw => {
                 await expectPlaying(true, 'window not maximized');

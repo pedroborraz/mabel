@@ -37,6 +37,11 @@ add a new one in the same commit that works around it.
 - Direct scanout of a topmost, opaque, monitor-sized window makes Mutter skip compositing the top bar over it. The
   Mutter counter is global, so `compat/` holds `disable_unredirect()` only while the renderer is the topmost window on
   the primary monitor. Headless Shells have no KMS and cannot show this; check it on a real session.
+- Desktop icon extensions (Gtk4 DING) own a DESKTOP window too, in the same layer as the renderer's, and `lower()` it
+  every time it is raised (a click on the desktop), so the video covered the icons. `compat/` lowers the renderer
+  again, only if a foreign DESKTOP window is below it: an unconditional `lower()` could loop. `restacked` alone is too
+  late (the wrong order is painted for one frame and the icons flicker), so `raised` on a DESKTOP window also schedules
+  a `Meta.Laters` callback that runs before SYNC_STACK; `restacked` stays as the fallback for other causes.
 - The Shell starts in the overview, which hides the window group: a renderer window not adopted yet gets no
   `wl_surface.enter` until it closes. Once adopted and playing, it keeps committing frames with the overview open.
   With the overview open, a newly launched window also gets no focus.

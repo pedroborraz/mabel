@@ -1,5 +1,6 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -45,6 +46,7 @@ export class Gnome51Compat implements ShellCompat {
     private unredirectInhibited = false;
     private started = false;
     private destroyed = false;
+    private restackLater = 0;
     private readonly panelButtons = new Set<PanelButton>();
     private liveOverview: LiveOverview | null = null;
 
@@ -408,6 +410,10 @@ export class Gnome51Compat implements ShellCompat {
             b.destroy();
         this.liveOverview?.destroy();
         this.liveOverview = null;
+        if (this.restackLater) {
+            global.compositor.get_laters().remove(this.restackLater);
+            this.restackLater = 0;
+        }
         this.setUnredirectInhibited(false);
         for (const h of this.handlers) {
             try {
@@ -469,11 +475,19 @@ export class Gnome51Compat implements ShellCompat {
         const display = global.display;
         this.setLastFocus(display.focus_window ?? null);
         // GObject signal callbacks receive the emitter first: (display, window).
-        this.connect(display, 'window-created', ((_display: Meta.Display, win: Meta.Window) => this.onWindowCreated(win)) as never);
+        this.connect(display, 'window-created', ((_display: Meta.Display, win: Meta.Window) => {
+            this.onWindowCreated(win);
+            this.watchRaise(win);
+        }) as never);
+        for (const win of display.list_all_windows())
+            this.watchRaise(win);
         this.connect(display, 'notify::focus-window', (() => this.onFocusChanged()) as never);
         // Direct scanout inhibition follows the stacking order (restacked also fires when an app
         // window is minimized or unminimized) and the active workspace.
-        this.connect(display, 'restacked', (() => this.updateUnredirect()) as never);
+        this.connect(display, 'restacked', (() => {
+            this.keepBelowDesktopWindows();
+            this.updateUnredirect();
+        }) as never);
         this.connect(global.workspace_manager, 'active-workspace-changed', (() => this.updateUnredirect()) as never);
         this.connect(global.backend.get_monitor_manager(), 'monitors-changed', (() => this.onMonitorsChanged()) as never);
     }
@@ -615,6 +629,47 @@ export class Gnome51Compat implements ShellCompat {
             return;
         win.move_resize_frame(false, geo.x, geo.y, geo.width, geo.height);
         win.lower();
+    }
+
+    /**
+     * A desktop icons window lowers itself right after being raised. `restacked` is too late to answer: that order is
+     * already going to the screen, so the icons would vanish for one frame. A later that runs before SYNC_STACK sees
+     * the final order, whichever extension connected to `raised` first, and fixes it within the same frame.
+     */
+    private watchRaise(win: Meta.Window): void {
+        if (this.isOwned(win))
+            return;
+        const owner = {};
+        this.connect(win, 'unmanaged', (() => this.disconnectOwner(owner)) as never, owner);
+        // The type is read on each raise: icon extensions retype their window after it is created.
+        this.connect(win, 'raised', (() => {
+            if (this.restackLater || win.get_window_type() !== Meta.WindowType.DESKTOP)
+                return;
+            this.restackLater = global.compositor.get_laters().add(Meta.LaterType.CHECK_FULLSCREEN, () => {
+                this.restackLater = 0;
+                this.keepBelowDesktopWindows();
+                return GLib.SOURCE_REMOVE;
+            });
+        }) as never, owner);
+    }
+
+    /**
+     * Desktop icon extensions (Gtk4 DING) own a DESKTOP window too, in the same layer as ours, and lower it to the
+     * bottom whenever it is raised (a click on the desktop): the video would cover the icons. Lower ours again, but
+     * only when a foreign DESKTOP window is below it, so the restack this causes does not trigger another one.
+     */
+    private keepBelowDesktopWindows(): void {
+        if (this.destroyed || this.windows.size === 0)
+            return;
+        let foreignBelow = false;
+        for (const w of global.display.sort_windows_by_stacking(global.display.list_all_windows())) {
+            if (this.windows.has(w)) {
+                if (foreignBelow && this.windows.get(w)?.monitor != null)
+                    w.lower();
+            } else if (w.get_window_type() === Meta.WindowType.DESKTOP) {
+                foreignBelow = true;
+            }
+        }
     }
 
     private forget(win: Meta.Window): void {
